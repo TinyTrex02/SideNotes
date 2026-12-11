@@ -120,7 +120,7 @@ struct ContentView: View {
             .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.06)))
         }
         .padding(.horizontal, 12)
-        .padding(.top, 4)
+        .padding(.top, 12)
         .padding(.bottom, 8)
     }
 
