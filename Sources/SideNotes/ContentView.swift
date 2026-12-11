@@ -95,7 +95,7 @@ struct ContentView: View {
                 Button { state.pinned.toggle() } label: {
                     Image(systemName: state.pinned ? "pin.fill" : "pin.slash")
                 }
-                .help(state.pinned ? "Pinned: stays on top" : "Unpinned: hides when you click away")
+                .help(state.pinned ? "Unpin SideNotes" : "Pin SideNotes above other windows")
                 Button { state.hide() } label: { Image(systemName: "xmark") }
                     .help("Close (Esc)")
             }
@@ -120,12 +120,35 @@ struct ContentView: View {
             .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.06)))
         }
         .padding(.horizontal, 12)
-        .padding(.top, 8)
+        .padding(.top, 4)
         .padding(.bottom, 8)
     }
 
     // MARK: Formatting bar
     private var formatBar: some View {
+        VStack(spacing: 5) {
+            ViewThatFits(in: .horizontal) {
+                formatControls(showSizeTitle: true)
+                formatControls(showSizeTitle: false)
+            }
+            if let width = state.selectedImageWidth {
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.left.and.right")
+                        .foregroundStyle(.secondary)
+                    Slider(value: Binding(get: { width }, set: { state.editor.resizeSelectedImages(to: $0) }),
+                           in: 40...max(80, state.maxImageWidth))
+                        .help("Image size")
+                    Button("Fit") { state.editor.resizeSelectedImages(to: state.maxImageWidth) }
+                        .help("Fit image to panel width")
+                }
+            }
+        }
+        .buttonStyle(.borderless)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+    }
+
+    private func formatControls(showSizeTitle: Bool) -> some View {
         HStack(spacing: 2) {
             fmt(.bold, "Bold (⌘B)")
             fmt(.italic, "Italic (⌘I)")
@@ -147,13 +170,17 @@ struct ContentView: View {
             } label: {
                 HStack(spacing: 3) {
                     Text("Aa").fontWeight(.medium)
-                    Text(state.activeTextSize.title).font(.caption)
+                    if showSizeTitle {
+                        Text(state.activeTextSize.title).font(.caption)
+                    }
                 }
                 .frame(height: 20)
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
-            .help("Text size")
+            .help("Text size: \(state.activeTextSize.title)")
+            .accessibilityLabel("Text size")
+            .accessibilityValue(state.activeTextSize.title)
 
             toolbarDivider
 
@@ -172,22 +199,8 @@ struct ContentView: View {
             }
             .help("Insert clickable checkbox")
 
-            if let w = state.selectedImageWidth {
-                Image(systemName: "arrow.left.and.right")
-                    .foregroundStyle(.secondary)
-                    .padding(.leading, 6)
-                Slider(value: Binding(get: { w }, set: { state.editor.resizeSelectedImages(to: $0) }),
-                       in: 40...max(80, state.maxImageWidth))
-                    .frame(maxWidth: 120)
-                    .help("Image size")
-                Button("Fit") { state.editor.resizeSelectedImages(to: state.maxImageWidth) }
-                    .help("Fit image to panel width")
-            }
-            Spacer()
+            Spacer(minLength: 0)
         }
-        .buttonStyle(.borderless)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
     }
 
     private func fmt(_ format: Format, _ help: String) -> some View {
@@ -283,12 +296,6 @@ struct ContentView: View {
     private func footerRow(showCounts: Bool, opacityWidth: CGFloat) -> some View {
         let counts = state.currentCounts
         return HStack(spacing: 12) {
-            Button { state.editor.insertTimestamp() } label: {
-                Image(systemName: "clock").frame(width: 22, height: 20)
-            }
-            .help("Insert current time")
-            .accessibilityLabel("Insert current time")
-
             shareMenu
 
             Button(role: .destructive) { state.deleteCurrent() } label: {

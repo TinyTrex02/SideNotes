@@ -33,6 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.toggle()
         }
 
+        panel.showOnRight(focusEditor: false)
         state.autoBackupIfDue()
     }
 
