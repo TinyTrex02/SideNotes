@@ -97,7 +97,7 @@ struct ContentView: View {
                 }
                 .help(state.pinned ? "Unpin SideNotes" : "Pin SideNotes above other windows")
                 Button { state.hide() } label: { Image(systemName: "xmark") }
-                    .help("Close (Esc)")
+                    .help("Close SideNotes")
             }
             .buttonStyle(.borderless)
 
@@ -296,6 +296,15 @@ struct ContentView: View {
     private func footerRow(showCounts: Bool, opacityWidth: CGFloat) -> some View {
         let counts = state.currentCounts
         return HStack(spacing: 12) {
+            Button {
+                state.query = ""
+                DispatchQueue.main.async { state.editor.startDictation() }
+            } label: {
+                Image(systemName: "mic").frame(width: 22, height: 20)
+            }
+            .help("Start macOS Dictation")
+            .accessibilityLabel("Dictate into note")
+
             shareMenu
 
             Button(role: .destructive) { state.deleteCurrent() } label: {

@@ -51,26 +51,36 @@ final class SidePanel: NSPanel {
 
     override var canBecomeKey: Bool { true }
 
-    // Esc hides the panel
-    override func cancelOperation(_ sender: Any?) { orderOut(nil) }
-
     func showOnRight(focusEditor: Bool = true) {
-        if !hasPlacedPanel {
-            let mouse = NSEvent.mouseLocation
-            let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
-            if let visible = screen?.visibleFrame {
-                let width = min(frame.width, visible.width)
-                setFrame(NSRect(x: visible.maxX - width, y: visible.minY,
-                                width: width, height: visible.height), display: true)
-                hasPlacedPanel = true
-            }
+        if state.isCollapsed {
+            state.isCollapsed = false
+        } else {
+            repositionIfNeeded()
         }
-
         orderFrontRegardless()
         if focusEditor {
             makeKey()
-            if !state.isCollapsed { makeFirstResponder(state.editor.textView) }
+            makeFirstResponder(state.editor.textView)
         }
+    }
+
+    func repositionIfNeeded() {
+        let screens = NSScreen.screens
+        let mouse = NSEvent.mouseLocation
+        guard let screen = screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main else { return }
+        if !hasPlacedPanel {
+            placeOnRight(in: screen.visibleFrame, size: NSSize(width: frame.width, height: screen.visibleFrame.height))
+            hasPlacedPanel = true
+        } else if !screens.contains(where: { $0.visibleFrame.contains(frame) }) {
+            placeOnRight(in: screen.visibleFrame, size: frame.size)
+        }
+    }
+
+    private func placeOnRight(in available: NSRect, size: NSSize) {
+        let width = min(size.width, available.width)
+        let height = min(size.height, available.height)
+        setFrame(NSRect(x: available.maxX - width, y: available.maxY - height,
+                        width: width, height: height), display: true)
     }
 
     private func setCollapsed(_ collapsed: Bool) {
@@ -85,7 +95,9 @@ final class SidePanel: NSPanel {
             isMovableByWindowBackground = true
             animate(to: target)
         } else {
-            let target = expandedFrame ?? expandedFrameOnCurrentScreen()
+            let target = expandedFrame.flatMap { saved in
+                NSScreen.screens.contains(where: { $0.visibleFrame.contains(saved) }) ? saved : nil
+            } ?? expandedFrameOnCurrentScreen()
             styleMask = Self.expandedStyle
             minSize = NSSize(width: 280, height: 300)
             isMovableByWindowBackground = true

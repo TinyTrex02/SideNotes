@@ -350,9 +350,6 @@ final class NoteTextView: NSTextView {
         super.paste(sender)
     }
 
-    // Esc hides the panel instead of triggering autocomplete
-    override func cancelOperation(_ sender: Any?) { window?.cancelOperation(sender) }
-
     override func mouseDown(with event: NSEvent) {
         if event.clickCount == 1, toggleCheckbox(at: event.locationInWindow) { return }
         super.mouseDown(with: event)
@@ -433,6 +430,21 @@ final class EditorController: NSObject, NSTextViewDelegate {
     }
 
     func focus() { textView.window?.makeFirstResponder(textView) }
+
+    func startDictation() {
+        guard let window = textView.window else { return }
+        if #available(macOS 14.0, *) {
+            NSApp.activate()
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        window.makeKey()
+        guard window.makeFirstResponder(textView) else { return }
+        let action = NSSelectorFromString("startDictation:")
+        if !NSApp.sendAction(action, to: NSApp, from: textView) {
+            state?.flash("Use your macOS Dictation shortcut")
+        }
+    }
 
     func show(_ id: UUID?) {
         guard id != noteID else { return }
