@@ -11,7 +11,7 @@ struct ContentView: View {
     var body: some View {
         Group {
             if state.isCollapsed {
-                CollapsedDotView { state.isCollapsed = false }
+                CollapsedDotView()
             } else {
                 expandedPanel
             }
@@ -506,42 +506,40 @@ private struct NoteBrowserView: View {
 
 private struct CollapsedDotView: View {
     @EnvironmentObject var state: AppState
-    let expand: () -> Void
     @State private var hovering = false
+    @State private var lifted = false
+
+    private var active: Bool { hovering || lifted }
 
     var body: some View {
-        Button(action: expand) {
-            ZStack {
-                Group {
-                    if state.appearanceMode == .dark {
-                        Circle().fill(Color.black)
-                    } else {
-                        Circle().fill(.regularMaterial)
-                    }
-                }
-                .shadow(color: .black.opacity(0.22), radius: 8, y: 3)
-                Circle()
-                    .stroke(Color.accentColor.opacity(hovering ? 0.9 : 0.55), lineWidth: 2)
-                    .padding(4)
-                Circle()
-                    .fill(Color.accentColor)
-                    .frame(width: hovering ? 13 : 10, height: hovering ? 13 : 10)
-                ForEach(0..<3, id: \.self) { index in
-                    Circle()
-                        .fill(Color.accentColor.opacity(0.72))
-                        .frame(width: 4, height: 4)
-                        .offset(y: -15)
-                        .rotationEffect(.degrees(Double(index) * 120 + (hovering ? 60 : 0)))
+        ZStack {
+            Group {
+                if state.appearanceMode == .dark {
+                    Circle().fill(Color.black)
+                } else {
+                    Circle().fill(.regularMaterial)
                 }
             }
-            .padding(3)
-            .contentShape(Circle())
-            .scaleEffect(hovering ? 1.06 : 1)
+            .shadow(color: .black.opacity(lifted ? 0.4 : 0.22), radius: lifted ? 5 : 8, y: 3)
+            Circle()
+                .stroke(Color.accentColor.opacity(active ? 0.9 : 0.55), lineWidth: 2)
+                .padding(4)
+            Circle()
+                .fill(Color.accentColor)
+                .frame(width: active ? 13 : 10, height: active ? 13 : 10)
+            ForEach(0..<3, id: \.self) { index in
+                Circle()
+                    .fill(Color.accentColor.opacity(0.72))
+                    .frame(width: 4, height: 4)
+                    .offset(y: -15)
+                    .rotationEffect(.degrees(Double(index) * 120 + (active ? 60 : 0)))
+            }
         }
-        .buttonStyle(.plain)
-        .help("Open SideNotes")
-        .onHover { hovering = $0 }
-        .animation(.spring(response: 0.28, dampingFraction: 0.68), value: hovering)
         .padding(3)
+        .scaleEffect(lifted ? 1.12 : hovering ? 1.06 : 1)
+        .animation(.spring(response: 0.28, dampingFraction: 0.68), value: hovering)
+        .animation(.spring(response: 0.28, dampingFraction: 0.68), value: lifted)
+        .padding(3)
+        .overlay(DotHandle(hovering: $hovering, lifted: $lifted) { state.isCollapsed = false })
     }
 }

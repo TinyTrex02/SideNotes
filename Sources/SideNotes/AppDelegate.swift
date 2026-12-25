@@ -37,7 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.toggle()
         }
 
-        panel.showOnRight(focusEditor: false)
+        panel.restore()
         state.autoBackupIfDue()
     }
 
@@ -52,6 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         state.editor.finishDictation()
+        panel.saveFrame()
         state.saveAndWait()
     }
 

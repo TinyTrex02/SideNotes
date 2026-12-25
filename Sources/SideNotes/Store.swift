@@ -58,9 +58,12 @@ enum AppearanceMode: String, CaseIterable {
 final class AppState: ObservableObject {
     @Published var notes: [Note] = []
     @Published var deletedNotes: [DeletedNote] = []
-    @Published var selectedID: UUID?
-    @Published var pinned = true       // true = stays on top even when you click elsewhere
-    @Published var opacity = 1.0
+    @Published var selectedID: UUID? {
+        didSet { UserDefaults.standard.set(selectedID?.uuidString, forKey: "selectedNote") }
+    }
+    /// true = stays on top even when you click elsewhere
+    @Published var pinned: Bool { didSet { UserDefaults.standard.set(pinned, forKey: "pinned") } }
+    @Published var opacity: Double { didSet { UserDefaults.standard.set(opacity, forKey: "opacity") } }
     @Published var query = ""
     @Published var selectedImageWidth: Double? = nil
     @Published var maxImageWidth: Double = 340
@@ -68,7 +71,7 @@ final class AppState: ObservableObject {
     @Published var status: String? = nil
     @Published var activeFormats = Set<Format>()
     @Published var activeTextSize: TextSize = .medium
-    @Published var isCollapsed = false
+    @Published var isCollapsed: Bool { didSet { UserDefaults.standard.set(isCollapsed, forKey: "isCollapsed") } }
     @Published var appearanceMode: AppearanceMode {
         didSet { UserDefaults.standard.set(appearanceMode.rawValue, forKey: "appearanceMode") }
     }
@@ -89,9 +92,12 @@ final class AppState: ObservableObject {
     var backupsDir: URL { dir.appendingPathComponent("Backups", isDirectory: true) }
 
     init() {
-        appearanceMode = AppearanceMode(
-            rawValue: UserDefaults.standard.string(forKey: "appearanceMode") ?? ""
-        ) ?? .grey
+        let defaults = UserDefaults.standard
+        defaults.register(defaults: ["pinned": true, "opacity": 1.0])
+        appearanceMode = AppearanceMode(rawValue: defaults.string(forKey: "appearanceMode") ?? "") ?? .grey
+        pinned = defaults.bool(forKey: "pinned")
+        opacity = min(1, max(0.3, defaults.double(forKey: "opacity")))
+        isCollapsed = defaults.bool(forKey: "isCollapsed")
 
         // SIDENOTES_DATA_DIR lets a development build run without touching real notes
         if let custom = ProcessInfo.processInfo.environment["SIDENOTES_DATA_DIR"], !custom.isEmpty {
@@ -107,7 +113,8 @@ final class AppState: ObservableObject {
         deletedNotes = saved.deleted
         if saved.needsMigration { unsaved = Set(notes.map(\.id)) }
         if notes.isEmpty { insertBlankNote() }
-        selectedID = notes.first?.id
+        let last = defaults.string(forKey: "selectedNote").flatMap(UUID.init(uuidString:))
+        selectedID = notes.first { $0.id == last }?.id ?? notes.first?.id
         editor.state = self
         if saved.needsMigration { saveNow() }
         if saved.unreadable > 0 { flash("Some notes couldn’t be read. Their files were kept.") }
