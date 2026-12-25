@@ -52,7 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         state.editor.finishDictation()
-        state.saveNow()
+        state.saveAndWait()
     }
 
     private func add(_ menu: NSMenu, _ title: String, _ action: Selector) {

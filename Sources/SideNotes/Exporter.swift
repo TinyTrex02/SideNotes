@@ -87,8 +87,7 @@ extension AppState {
         let json = backupsDir.appendingPathComponent("notes \(stamp).json")
         let doc = Exporter.document(notes) { self.document(for: $0.id) }
         do { try doc.write(to: html, atomically: true, encoding: .utf8) } catch { return nil }
-        try? fm.removeItem(at: json)
-        try? fm.copyItem(at: url, to: json)
+        do { try JSONEncoder().encode(notes).write(to: json, options: .atomic) } catch { return nil }
         UserDefaults.standard.set(Date(), forKey: Self.lastBackupKey)
 
         if let files = try? fm.contentsOfDirectory(at: backupsDir, includingPropertiesForKeys: nil) {

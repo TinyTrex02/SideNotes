@@ -368,12 +368,7 @@ struct ContentView: View {
     private var titleBinding: Binding<String> {
         Binding(
             get: { state.index.map { state.notes[$0].title } ?? "" },
-            set: { new in
-                guard let i = state.index else { return }
-                state.notes[i].title = new
-                state.notes[i].updatedAt = Date()
-                state.scheduleSave()
-            }
+            set: { state.rename($0) }
         )
     }
 }
