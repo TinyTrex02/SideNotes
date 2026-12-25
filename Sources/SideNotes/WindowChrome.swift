@@ -51,8 +51,8 @@ struct WindowButtons: View {
 struct ControlGroupBackground: ViewModifier {
     func body(content: Content) -> some View {
         content
-            .padding(.horizontal, 6)
-            .frame(height: 30)
+            .padding(.horizontal, 5)
+            .frame(height: 32)
             .background(Capsule().fill(Color.primary.opacity(0.07)))
             .overlay(Capsule().stroke(Color.primary.opacity(0.06), lineWidth: 0.5))
     }
@@ -60,4 +60,35 @@ struct ControlGroupBackground: ViewModifier {
 
 extension View {
     func controlGroup() -> some View { modifier(ControlGroupBackground()) }
+}
+
+/// Icon button used in every bar: same size, same weight, visible hover and on states
+struct ToolButtonStyle: ButtonStyle {
+    var isOn = false
+    var minWidth: CGFloat = 28
+
+    func makeBody(configuration: Configuration) -> some View {
+        Label(configuration: configuration, isOn: isOn, minWidth: minWidth)
+    }
+
+    private struct Label: View {
+        let configuration: Configuration
+        let isOn: Bool
+        let minWidth: CGFloat
+        @State private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(isOn ? Color.accentColor : Color.primary.opacity(hovering ? 1 : 0.8))
+                .frame(minWidth: minWidth, minHeight: 26)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(isOn ? Color.accentColor.opacity(0.2)
+                              : Color.primary.opacity(configuration.isPressed ? 0.16 : hovering ? 0.09 : 0))
+                )
+                .contentShape(Rectangle())
+                .onHover { hovering = $0 }
+        }
+    }
 }

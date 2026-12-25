@@ -71,7 +71,7 @@ enum TextStyle {
             }
             if has(.underline, attrs) { out.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: r) }
             if has(.strike, attrs) { out.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: r) }
-            if let l = attrs[.link] { out.addAttribute(.link, value: l, range: r) }
+            if let l = attrs[.link], !SmartLink.isAccidental(l) { out.addAttribute(.link, value: l, range: r) }
             if let a = attrs[.attachment] { out.addAttribute(.attachment, value: a, range: r) }
         }
         return out
@@ -111,16 +111,44 @@ enum DividerUtil {
 }
 
 enum SmartLink {
+    /// Only text that is clearly a web address: "https://…" or "www.…".
+    /// A dot alone is not enough, or every sentence would end in a link.
     static func url(from text: String) -> URL? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !trimmed.contains(where: { $0.isWhitespace }) else { return nil }
-        let hasScheme = trimmed.contains("://")
-        guard hasScheme || trimmed.contains(".") else { return nil }
-        let candidate = hasScheme ? trimmed : "https://\(trimmed)"
-        guard let url = URL(string: candidate),
-              let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
-              url.host != nil else { return nil }
+        guard !trimmed.contains(where: { $0.isWhitespace }) else { return nil }
+        let lower = trimmed.lowercased()
+        let hasScheme = lower.hasPrefix("http://") || lower.hasPrefix("https://")
+        guard hasScheme || lower.hasPrefix("www."),
+              let url = URL(string: hasScheme ? trimmed : "https://\(trimmed)"), isWebsite(url) else { return nil }
         return url
+    }
+
+    /// An address the user typed as a link on purpose, so "example.com" is fine
+    static func manualURL(from text: String) -> URL? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.contains(where: { $0.isWhitespace }) else { return nil }
+        if trimmed.lowercased().hasPrefix("mailto:") { return URL(string: trimmed) }
+        if trimmed.contains("://") {
+            guard let url = URL(string: trimmed), isWebsite(url) else { return nil }
+            return url
+        }
+        let isEmail = trimmed.contains("@") && !trimmed.contains("/")
+        guard let web = URL(string: "https://\(trimmed)"), isWebsite(web) else { return nil }
+        return isEmail ? URL(string: "mailto:\(trimmed)") : web
+    }
+
+    private static func isWebsite(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let host = url.host else { return false }
+        if host == "localhost" { return true }
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        return parts.count > 1 && parts.allSatisfy { !$0.isEmpty }
+    }
+
+    /// Links the app used to make by mistake from the last word of a sentence, such as "https://done."
+    static func isAccidental(_ link: Any) -> Bool {
+        guard let url = (link as? URL) ?? URL(string: "\(link)"), let host = url.host else { return false }
+        return ["http", "https"].contains(url.scheme?.lowercased() ?? "") && host.hasSuffix(".")
     }
 
     static func title(for url: URL) -> String {
@@ -131,6 +159,14 @@ enum SmartLink {
         let compact = tail.replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "_", with: " ")
         return String("\(host) › \(compact)".prefix(52))
     }
+}
+
+/// The text a link will be put on, or an empty range to insert a new one
+struct LinkTarget: Identifiable {
+    let id = UUID()
+    let range: NSRange
+    let text: String
+    let url: URL?
 }
 
 // MARK: - Images
@@ -278,6 +314,7 @@ final class NoteTextView: NSTextView {
     var onFormat: ((Format) -> Void)?
     var onCompactURL: (() -> Bool)?
     var onWidthChange: (() -> Void)?
+    var onEditLink: (() -> Void)?
     var dictation: (isActive: () -> Bool, stop: () -> Void, cancel: () -> Void, finish: () -> Void)?
 
     /// While dictating, Return stops, Escape cancels, and typing keeps the text and carries on
@@ -322,6 +359,7 @@ final class NoteTextView: NSTextView {
         case "i": onFormat?(.italic); return true
         case "u": onFormat?(.underline); return true
         case "x" where shift: onFormat?(.strike); return true
+        case "k": onEditLink?(); return true
         case "x": cut(nil); return true
         case "c": copy(nil); return true
         case "v": paste(nil); return true
@@ -422,6 +460,7 @@ final class EditorController: NSObject, NSTextViewDelegate {
         tv.isRichText = true
         tv.importsGraphics = true
         tv.allowsUndo = true
+        tv.isAutomaticLinkDetectionEnabled = false     // SmartLink decides
         tv.drawsBackground = false
         tv.textContainerInset = NSSize(width: 8, height: 6)
         tv.typingAttributes = TextStyle.defaultAttributes
@@ -438,6 +477,7 @@ final class EditorController: NSObject, NSTextViewDelegate {
         tv.delegate = self
         tv.onFormat = { [weak self] f in self?.apply(f) }
         tv.onCompactURL = { [weak self] in self?.compactURLBeforeCursor() ?? false }
+        tv.onEditLink = { [weak self] in self?.editLink() }
         tv.onWidthChange = { [weak self] in self?.resizeDividers() }
         tv.dictation = (isActive: { [weak self] in self?.dictation.isActive ?? false },
                         stop: { [weak self] in self?.dictation.stop() },
@@ -771,6 +811,58 @@ final class EditorController: NSObject, NSTextViewDelegate {
         storage.endEditing()
     }
 
+    // MARK: Links
+
+    /// Text typed right after a link is not part of it
+    func textView(_ textView: NSTextView, shouldChangeTypingAttributes old: [String: Any],
+                  toAttributes new: [NSAttributedString.Key: Any]) -> [NSAttributedString.Key: Any] {
+        guard new[.link] != nil else { return new }
+        let at = textView.selectedRange().location
+        if at < storage.length, storage.attribute(.link, at: at, effectiveRange: nil) != nil { return new }
+        var plain = new
+        plain[.link] = nil
+        return plain
+    }
+
+    func editLink() {
+        finishDictation()
+        let selection = textView.selectedRange()
+        guard selection.location != NSNotFound, NSMaxRange(selection) <= storage.length else { return }
+        let full = NSRange(location: 0, length: storage.length)
+        var range = selection
+        var url: URL?
+        // Inside a link, or just after it, means that whole link
+        for at in [selection.location, selection.location - 1] where at >= 0 && at < storage.length {
+            var found = NSRange()
+            guard let link = storage.attribute(.link, at: at, longestEffectiveRange: &found, in: full) else { continue }
+            guard selection.length == 0 || NSUnionRange(found, selection) == found else { continue }
+            range = found
+            url = (link as? URL) ?? URL(string: "\(link)")
+            break
+        }
+        let text = (storage.string as NSString).substring(with: range).replacingOccurrences(of: "\u{FFFC}", with: "")
+        state?.linkTarget = LinkTarget(range: range, text: text, url: url)
+    }
+
+    func setLink(_ url: URL?, on target: LinkTarget) {
+        state?.linkTarget = nil
+        focus()
+        guard NSMaxRange(target.range) <= storage.length else { return }
+        if target.range.length == 0 {
+            guard let url else { return }
+            var attrs = textView.typingAttributes
+            attrs[.link] = url
+            let title = url.scheme == "mailto" ? String(url.absoluteString.dropFirst(7)) : SmartLink.title(for: url)
+            textView.insertText(NSAttributedString(string: title, attributes: attrs), replacementRange: target.range)
+        } else {
+            guard textView.shouldChangeText(in: target.range, replacementString: nil) else { return }
+            if let url { storage.addAttribute(.link, value: url, range: target.range) }
+            else { storage.removeAttribute(.link, range: target.range) }
+            textView.didChangeText()
+            textView.setSelectedRange(NSRange(location: NSMaxRange(target.range), length: 0))
+        }
+    }
+
     // MARK: Misc
 
     func highlight(_ q: String) {
@@ -828,7 +920,11 @@ final class EditorController: NSObject, NSTextViewDelegate {
             if scalar.map({ CharacterSet.whitespacesAndNewlines.contains($0) }) == true { break }
             start -= 1
         }
-        let range = NSRange(location: start, length: selection.location - start)
+        var end = selection.location
+        while end > start, let mark = UnicodeScalar(ns.character(at: end - 1)), ".,;:!?)\"'".unicodeScalars.contains(mark) {
+            end -= 1    // punctuation after an address is not part of it
+        }
+        let range = NSRange(location: start, length: end - start)
         guard range.length > 0, let url = SmartLink.url(from: ns.substring(with: range)) else { return false }
         var attrs = storage.attributes(at: start, effectiveRange: nil)
         attrs[.link] = url
@@ -836,7 +932,7 @@ final class EditorController: NSObject, NSTextViewDelegate {
         guard textView.shouldChangeText(in: range, replacementString: replacement.string) else { return false }
         storage.replaceCharacters(in: range, with: replacement)
         textView.didChangeText()
-        textView.setSelectedRange(NSRange(location: start + replacement.length, length: 0))
+        textView.setSelectedRange(NSRange(location: start + replacement.length + selection.location - end, length: 0))
         return true
     }
 

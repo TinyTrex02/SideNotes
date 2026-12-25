@@ -23,7 +23,7 @@ It suits note-taking alongside something else: a podcast, a lecture, a call, or 
 
 ### A dot that stays out of the way
 
-Click the yellow button to shrink the panel to a dot. Click the dot to open your notes, or hold and drag it somewhere else. It snaps to the nearest edge and stays there, even after a restart.
+Click the dotted circle to shrink the panel to a dot. Click the dot to open your notes, or hold and drag it somewhere else. It snaps to the nearest edge and stays there, even after a restart.
 
 ![The SideNotes dot being moved across the screen](docs/images/dot.jpg)
 
@@ -48,7 +48,8 @@ Grey mode has an opacity slider, so you can see what's behind your notes.
 ### And the basics
 
 - Bold, italic, underline, strikethrough and three text sizes
-- Checklists you can click, dividers and tidy links
+- Checklists you can click, and dividers
+- Links on any text, with web addresses linked for you
 - Images you can paste, drag in and resize
 - Search across every note
 - Recently Deleted, so a wrong click isn't the end of a note
@@ -74,6 +75,7 @@ This builds the app, puts it in Applications, sets it to open at login and start
 | ⌘F | Search all notes |
 | ⌘B / ⌘I / ⌘U | Bold, italic, underline |
 | ⇧⌘X | Strikethrough |
+| ⌘K | Add, change or remove a link |
 | Return / Esc | Keep or discard while dictating |
 
 ## Syncing with Apple Notes

@@ -70,6 +70,7 @@ final class AppState: ObservableObject {
     @Published var dictation: DictationPhase = .idle
     @Published var status: String? = nil
     @Published var activeFormats = Set<Format>()
+    @Published var linkTarget: LinkTarget?      // set while the link form is open
     @Published var activeTextSize: TextSize = .medium
     @Published var isCollapsed: Bool { didSet { UserDefaults.standard.set(isCollapsed, forKey: "isCollapsed") } }
     @Published var autoSync: Bool {
