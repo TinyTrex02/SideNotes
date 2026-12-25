@@ -347,7 +347,8 @@ struct ContentView: View {
                 state.flash("Copied")
             }
             Divider()
-            Button("Send All to Apple Notes") { state.sendAllToAppleNotes() }
+            Button("Sync to Apple Notes Now") { state.appleNotes.sync(manual: true) }
+            Toggle("Sync Automatically", isOn: $state.autoSync)
             Button("Email All Notes…") { state.emailAllNotes() }
             Divider()
             Button("Back Up Now") { state.backupNow() }

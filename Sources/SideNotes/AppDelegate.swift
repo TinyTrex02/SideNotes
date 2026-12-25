@@ -1,12 +1,13 @@
 import AppKit
 import Carbon
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let state = AppState()
     var panel: SidePanel!
     var statusItem: NSStatusItem!
     private var hotKeys: [HotKey] = []
     private let statusMenu = NSMenu()
+    private var autoSyncItem: NSMenuItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         panel = SidePanel(state: state)
@@ -27,7 +28,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         dictate.keyEquivalent = "n"
         dictate.keyEquivalentModifierMask = [.option, .command, .shift]
         menu.addItem(.separator())
-        add(menu, "Send All to Apple Notes", #selector(sendToNotes))
+        add(menu, "Sync to Apple Notes Now", #selector(syncNow))
+        autoSyncItem = add(menu, "Sync Automatically", #selector(toggleAutoSync))
+        menu.delegate = self
         add(menu, "Email All Notes…", #selector(emailNotes))
         add(menu, "Back Up Now", #selector(backup))
         add(menu, "Show Backups in Finder", #selector(showBackups))
@@ -46,6 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         panel.restore()
         state.autoBackupIfDue()
+        if state.autoSync { state.appleNotes.schedule() }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
@@ -61,6 +65,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         state.editor.finishDictation()
         panel.saveFrame()
         state.saveAndWait()
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        autoSyncItem?.state = state.autoSync ? .on : .off
     }
 
     @discardableResult
@@ -124,7 +132,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
     @objc func focusSearch() { NotificationCenter.default.post(name: .focusSearch, object: nil) }
-    @objc func sendToNotes() { showPanel(); state.sendAllToAppleNotes() }
+    @objc func syncNow() { showPanel(); state.appleNotes.sync(manual: true) }
+    @objc func toggleAutoSync() { state.autoSync.toggle() }
     @objc func emailNotes() { state.emailAllNotes() }
     @objc func backup() { showPanel(); state.backupNow() }
     @objc func showBackups() { state.showBackups() }

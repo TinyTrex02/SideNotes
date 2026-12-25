@@ -72,6 +72,12 @@ final class AppState: ObservableObject {
     @Published var activeFormats = Set<Format>()
     @Published var activeTextSize: TextSize = .medium
     @Published var isCollapsed: Bool { didSet { UserDefaults.standard.set(isCollapsed, forKey: "isCollapsed") } }
+    @Published var autoSync: Bool {
+        didSet {
+            UserDefaults.standard.set(autoSync, forKey: "autoSync")
+            if autoSync { appleNotes.schedule(after: 1) }
+        }
+    }
     @Published var appearanceMode: AppearanceMode {
         didSet { UserDefaults.standard.set(appearanceMode.rawValue, forKey: "appearanceMode") }
     }
@@ -85,6 +91,7 @@ final class AppState: ObservableObject {
     private var removed = Set<UUID>()           // file no longer needed
     private var deletedChanged = false
     private let storage: NoteStorage
+    private(set) lazy var appleNotes = AppleNotesSync(state: self)
     private var saveWork: DispatchWorkItem?
     private var statusWork: DispatchWorkItem?
 
@@ -98,6 +105,7 @@ final class AppState: ObservableObject {
         pinned = defaults.bool(forKey: "pinned")
         opacity = min(1, max(0.3, defaults.double(forKey: "opacity")))
         isCollapsed = defaults.bool(forKey: "isCollapsed")
+        autoSync = defaults.bool(forKey: "autoSync")
 
         // SIDENOTES_DATA_DIR lets a development build run without touching real notes
         if let custom = ProcessInfo.processInfo.environment["SIDENOTES_DATA_DIR"], !custom.isEmpty {
@@ -191,6 +199,7 @@ final class AppState: ObservableObject {
         unsaved.remove(id)
         removed.insert(id)
         deletedChanged = true
+        appleNotes.setDeleted(id, true)
         if notes.isEmpty { insertBlankNote() }
         selectedID = notes.first?.id
         scheduleSave()
@@ -203,6 +212,7 @@ final class AppState: ObservableObject {
         removed.remove(id)
         unsaved.insert(id)
         deletedChanged = true
+        appleNotes.setDeleted(id, false)
         selectedID = restored.id
         scheduleSave()
         DispatchQueue.main.async { self.editor.focus() }
@@ -253,6 +263,7 @@ final class AppState: ObservableObject {
             self.deletedChanged = self.deletedChanged || deletedWritten
             self.flash("Couldn’t save. Check your free disk space.")
         }
+        if autoSync { appleNotes.schedule() }
         autoBackupIfDue()
     }
 
