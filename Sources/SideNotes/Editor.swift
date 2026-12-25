@@ -383,6 +383,7 @@ final class EditorController: NSObject, NSTextViewDelegate {
     let textView: NoteTextView
     let scrollView: NSScrollView
     private(set) var noteID: UUID?
+    private let dictation = Dictation()
 
     override init() {
         // Explicit TextKit 1 stack so image sizing behaves predictably
@@ -432,22 +433,28 @@ final class EditorController: NSObject, NSTextViewDelegate {
     func focus() { textView.window?.makeFirstResponder(textView) }
 
     func startDictation() {
-        guard let window = textView.window else { return }
-        if #available(macOS 14.0, *) {
-            NSApp.activate()
-        } else {
-            NSApp.activate(ignoringOtherApps: true)
+        guard let state, let id = noteID else { return }
+        let update: (String) -> Void = { [weak state] in state?.dictationStatus = $0 }
+        if state.dictationStatus != nil {
+            dictation.stop(update: update)
+            return
         }
-        window.makeKey()
-        guard window.makeFirstResponder(textView) else { return }
-        let action = NSSelectorFromString("startDictation:")
-        if !NSApp.sendAction(action, to: NSApp, from: textView) {
-            state?.flash("Use your macOS Dictation shortcut")
+        state.query = ""
+        dictation.start(update: update) { [weak self, weak state] text, message in
+            state?.dictationStatus = nil
+            if let message { state?.flash(message) }
+            guard let self, self.noteID == id, !text.isEmpty else { return }
+            let selection = self.textView.selectedRange()
+            guard selection.location != NSNotFound else { return }
+            self.textView.insertText(text, replacementRange: NSRange(location: NSMaxRange(selection), length: 0))
         }
     }
 
+    func finishDictation() { dictation.finish() }
+
     func show(_ id: UUID?) {
         guard id != noteID else { return }
+        finishDictation()
         noteID = id
         let doc = id.flatMap { state?.document(for: $0) } ?? NSAttributedString()
         storage.setAttributedString(doc)

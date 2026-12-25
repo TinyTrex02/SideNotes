@@ -10,7 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         panel = SidePanel(state: state)
-        state.hide = { [weak self] in self?.panel.orderOut(nil) }
+        state.hide = { [weak self] in self?.hidePanel() }
 
         installEditMenu()
 
@@ -51,6 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        state.editor.finishDictation()
         state.saveNow()
     }
 
@@ -78,7 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let find = edit.addItem(withTitle: "Find", action: #selector(focusSearch), keyEquivalent: "f")
         find.target = self
         edit.addItem(.separator())
-        add(edit, "Start Dictation", #selector(startDictation))
+        add(edit, "Start or Stop Note Dictation", #selector(startDictation))
         editItem.submenu = edit
         main.addItem(editItem)
         NSApp.mainMenu = main
@@ -97,9 +98,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func startDictation() { state.editor.startDictation() }
 
+    private func hidePanel() {
+        state.editor.finishDictation()
+        panel.orderOut(nil)
+    }
+
     @objc func toggle() {
         if panel.isVisible && panel.isOnActiveSpace && panel.occlusionState.contains(.visible) && !state.isCollapsed {
-            panel.orderOut(nil)
+            hidePanel()
         } else {
             showPanel()
         }

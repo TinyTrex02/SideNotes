@@ -85,6 +85,7 @@ final class SidePanel: NSPanel {
 
     private func setCollapsed(_ collapsed: Bool) {
         if collapsed {
+            state.editor.finishDictation()
             expandedFrame = frame
             let target = NSRect(x: frame.maxX - dotSize.width - 8,
                                 y: frame.maxY - dotSize.height - 8,

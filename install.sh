@@ -28,6 +28,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSMicrophoneUsageDescription</key><string>SideNotes uses your microphone when you dictate into a note.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>SideNotes uses Apple speech recognition to transcribe dictation. Audio may be sent to Apple when on-device recognition is unavailable.</string>
   <key>NSAppleEventsUsageDescription</key><string>SideNotes copies your notes into Apple Notes when you ask it to.</string>
 </dict>
 </plist>

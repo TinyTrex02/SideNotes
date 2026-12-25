@@ -64,6 +64,7 @@ final class AppState: ObservableObject {
     @Published var query = ""
     @Published var selectedImageWidth: Double? = nil
     @Published var maxImageWidth: Double = 340
+    @Published var dictationStatus: String?
     @Published var status: String? = nil
     @Published var activeFormats = Set<Format>()
     @Published var activeTextSize: TextSize = .medium

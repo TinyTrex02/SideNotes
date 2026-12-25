@@ -284,9 +284,14 @@ struct ContentView: View {
 
     // MARK: Footer
     private var footer: some View {
-        ViewThatFits(in: .horizontal) {
-            footerRow(showCounts: true, opacityWidth: 70)
-            footerRow(showCounts: false, opacityWidth: 48)
+        VStack(alignment: .leading, spacing: 5) {
+            if let message = state.dictationStatus ?? state.status {
+                Text(message).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            }
+            ViewThatFits(in: .horizontal) {
+                footerRow(showCounts: true, opacityWidth: 70)
+                footerRow(showCounts: false, opacityWidth: 48)
+            }
         }
         .buttonStyle(.borderless)
         .font(.callout)
@@ -296,14 +301,14 @@ struct ContentView: View {
     private func footerRow(showCounts: Bool, opacityWidth: CGFloat) -> some View {
         let counts = state.currentCounts
         return HStack(spacing: 12) {
-            Button {
-                state.query = ""
-                DispatchQueue.main.async { state.editor.startDictation() }
-            } label: {
-                Image(systemName: "mic").frame(width: 22, height: 20)
+            let dictating = state.dictationStatus != nil
+            Button { state.editor.startDictation() } label: {
+                Image(systemName: dictating ? "stop.circle.fill" : "mic")
+                    .foregroundStyle(dictating ? Color.red : Color.primary)
+                    .frame(width: 22, height: 20)
             }
-            .help("Start macOS Dictation")
-            .accessibilityLabel("Dictate into note")
+            .accessibilityLabel(dictating ? "Stop and insert dictation" : "Dictate into note")
+            .help(dictating ? "Stop and insert dictation" : "Dictate into note")
 
             shareMenu
 
@@ -322,13 +327,7 @@ struct ContentView: View {
                     .fixedSize()
             }
 
-            if let s = state.status {
-                Text(s)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            } else if state.appearanceMode == .grey {
+            if state.appearanceMode == .grey {
                 Image(systemName: "circle.lefthalf.filled").foregroundStyle(.secondary)
                 Slider(value: $state.opacity, in: 0.3...1.0)
                     .frame(width: opacityWidth)
