@@ -84,8 +84,9 @@ struct ContentView: View {
 
     private func toolbarButton(_ icon: String, _ label: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: icon).frame(width: 28, height: 26).contentShape(Rectangle())
+            Image(systemName: icon)
         }
+        .buttonStyle(ToolButtonStyle())
         .help(label)
         .accessibilityLabel(label)
     }
@@ -110,9 +111,10 @@ struct ContentView: View {
         } label: {
             Image(systemName: "list.bullet")
         }
-        .menuStyle(.borderlessButton)
+        .menuStyle(.button)
         .menuIndicator(.hidden)
-        .frame(width: 28)
+        .buttonStyle(ToolButtonStyle())
+        .fixedSize()
         .help("All notes")
         .accessibilityLabel("All notes")
     }
@@ -184,15 +186,9 @@ struct ContentView: View {
         .padding(.bottom, 10)
     }
 
+    /// One bar as wide as the search field: text size, text style, then things to insert
     private func formatControls(showSizeTitle: Bool) -> some View {
-        HStack(spacing: 2) {
-            fmt(.bold, "Bold (⌘B)")
-            fmt(.italic, "Italic (⌘I)")
-            fmt(.underline, "Underline (⌘U)")
-            fmt(.strike, "Strikethrough (⇧⌘X)")
-
-            toolbarDivider
-
+        HStack(spacing: 1) {
             Menu {
                 ForEach(TextSize.allCases) { size in
                     Button {
@@ -204,15 +200,15 @@ struct ContentView: View {
                     }
                 }
             } label: {
-                HStack(spacing: 3) {
-                    Text("Aa").fontWeight(.medium)
-                    if showSizeTitle {
-                        Text(state.activeTextSize.title).font(.caption)
-                    }
+                HStack(spacing: 4) {
+                    Text(showSizeTitle ? state.activeTextSize.title : "Aa")
+                    Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).opacity(0.6)
                 }
-                .frame(height: 20)
+                .padding(.horizontal, 5)
             }
-            .menuStyle(.borderlessButton)
+            .menuStyle(.button)
+            .menuIndicator(.hidden)
+            .buttonStyle(ToolButtonStyle())
             .fixedSize()
             .help("Text size: \(state.activeTextSize.title)")
             .accessibilityLabel("Text size")
@@ -220,59 +216,46 @@ struct ContentView: View {
 
             toolbarDivider
 
-            Button { state.editor.insertImagesFromDisk() } label: {
-                Image(systemName: "photo").frame(width: 24, height: 20)
-            }
-            .help("Insert image. You can also paste or drag one in. Click an image to resize it.")
+            fmt(.bold, "bold", "Bold (⌘B)")
+            fmt(.italic, "italic", "Italic (⌘I)")
+            fmt(.underline, "underline", "Underline (⌘U)")
+            fmt(.strike, "strikethrough", "Strikethrough (⇧⌘X)")
 
-            Button { state.editor.insertDivider() } label: {
-                Image(systemName: "minus").frame(width: 24, height: 20)
-            }
-            .help("Insert horizontal separator")
+            toolbarDivider
 
-            Button { state.editor.insertCheckbox() } label: {
-                Image(systemName: "checklist").frame(width: 24, height: 20)
-            }
-            .help("Insert clickable checkbox")
-
-            Button { state.editor.editLink() } label: {
-                Image(systemName: "link").frame(width: 24, height: 20)
-            }
-            .help("Add or edit a link (⌘K)")
+            insertButton("checklist", "Add a checkbox") { state.editor.insertCheckbox() }
+            insertButton("link", "Add or edit a link (⌘K)") { state.editor.editLink() }
+            insertButton("photo", "Add an image. You can also paste or drag one in.") { state.editor.insertImagesFromDisk() }
+            insertButton("minus", "Add a dividing line") { state.editor.insertDivider() }
         }
     }
 
-    private func fmt(_ format: Format, _ help: String) -> some View {
-        Button {
+    private func fmt(_ format: Format, _ icon: String, _ help: String) -> some View {
+        let isOn = state.activeFormats.contains(format)
+        return Button {
             state.editor.apply(format)
             state.editor.focus()
         } label: {
-            formatLabel(format)
-                .frame(width: 24, height: 20)
-                .background(
-                    RoundedRectangle(cornerRadius: 5)
-                        .fill(state.activeFormats.contains(format) ? Color.accentColor.opacity(0.22) : .clear)
-                )
+            Image(systemName: icon).frame(maxWidth: .infinity)
         }
+        .buttonStyle(ToolButtonStyle(isOn: isOn, minWidth: 24))
         .help(help)
-        .accessibilityValue(state.activeFormats.contains(format) ? "On" : "Off")
+        .accessibilityLabel(help)
+        .accessibilityValue(isOn ? "On" : "Off")
+    }
+
+    private func insertButton(_ icon: String, _ help: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: icon).frame(maxWidth: .infinity) }
+            .buttonStyle(ToolButtonStyle(minWidth: 24))
+            .help(help)
+            .accessibilityLabel(help)
     }
 
     private var toolbarDivider: some View {
         Rectangle()
-            .fill(Color.primary.opacity(0.18))
-            .frame(width: 1, height: 16)
-            .padding(.horizontal, 4)
-    }
-
-    @ViewBuilder
-    private func formatLabel(_ format: Format) -> some View {
-        switch format {
-        case .bold: Text("B").bold()
-        case .italic: Text("I").italic()
-        case .underline: Text("U").underline()
-        case .strike: Text("S").strikethrough()
-        }
+            .fill(Color.primary.opacity(0.14))
+            .frame(width: 1, height: 14)
+            .padding(.horizontal, 3)
     }
 
     // MARK: Search results
@@ -341,25 +324,23 @@ struct ContentView: View {
         }
         .buttonStyle(.borderless)
         .font(.callout)
-        .padding(.horizontal, 18)
+        .padding(.horizontal, 16)
         .padding(.top, 8)
         .padding(.bottom, 14)
     }
 
     private func footerRow(showCounts: Bool, opacityWidth: CGFloat) -> some View {
         let counts = state.currentCounts
-        return HStack(spacing: 12) {
-            Button { state.editor.toggleDictation() } label: {
-                Image(systemName: "mic").frame(width: 22, height: 20)
-            }
+        return HStack(spacing: 8) {
+            Button { state.editor.toggleDictation() } label: { Image(systemName: "mic") }
+                .buttonStyle(ToolButtonStyle())
             .accessibilityLabel("Dictate into note")
             .help("Dictate into note (⇧⌥⌘N from anywhere)")
 
             shareMenu
 
-            Button(role: .destructive) { state.deleteCurrent() } label: {
-                Image(systemName: "trash").frame(width: 22, height: 20)
-            }
+            Button { state.deleteCurrent() } label: { Image(systemName: "trash") }
+                .buttonStyle(ToolButtonStyle())
             .help("Move note to Recently Deleted")
 
             Spacer(minLength: 6)
@@ -375,6 +356,7 @@ struct ContentView: View {
             if state.appearanceMode == .grey {
                 Image(systemName: "circle.lefthalf.filled").foregroundStyle(.secondary)
                 Slider(value: $state.opacity, in: 0.3...1.0)
+                    .controlSize(.small)
                     .frame(width: opacityWidth)
                     .help("Grey mode opacity")
             }
@@ -396,9 +378,11 @@ struct ContentView: View {
             Button("Back Up Now") { state.backupNow() }
             Button("Show Backups in Finder") { state.showBackups() }
         } label: {
-            Image(systemName: "square.and.arrow.up").frame(width: 22, height: 20)
+            Image(systemName: "square.and.arrow.up")
         }
-        .menuStyle(.borderlessButton)
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(ToolButtonStyle())
         .fixedSize()
         .help("Share and back up")
         .accessibilityLabel("Share and back up")
