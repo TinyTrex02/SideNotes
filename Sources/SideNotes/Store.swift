@@ -58,16 +58,26 @@ enum AppearanceMode: String, CaseIterable {
 final class AppState: ObservableObject {
     @Published var notes: [Note] = []
     @Published var deletedNotes: [DeletedNote] = []
-    @Published var selectedID: UUID?
-    @Published var pinned = true       // true = stays on top even when you click elsewhere
-    @Published var opacity = 1.0
+    @Published var selectedID: UUID? {
+        didSet { UserDefaults.standard.set(selectedID?.uuidString, forKey: "selectedNote") }
+    }
+    /// true = stays on top even when you click elsewhere
+    @Published var pinned: Bool { didSet { UserDefaults.standard.set(pinned, forKey: "pinned") } }
+    @Published var opacity: Double { didSet { UserDefaults.standard.set(opacity, forKey: "opacity") } }
     @Published var query = ""
     @Published var selectedImageWidth: Double? = nil
     @Published var maxImageWidth: Double = 340
+    @Published var dictation: DictationPhase = .idle
     @Published var status: String? = nil
     @Published var activeFormats = Set<Format>()
     @Published var activeTextSize: TextSize = .medium
-    @Published var isCollapsed = false
+    @Published var isCollapsed: Bool { didSet { UserDefaults.standard.set(isCollapsed, forKey: "isCollapsed") } }
+    @Published var autoSync: Bool {
+        didSet {
+            UserDefaults.standard.set(autoSync, forKey: "autoSync")
+            if autoSync { appleNotes.schedule(after: 1) }
+        }
+    }
     @Published var appearanceMode: AppearanceMode {
         didSet { UserDefaults.standard.set(appearanceMode.rawValue, forKey: "appearanceMode") }
     }
@@ -76,49 +86,52 @@ final class AppState: ObservableObject {
     let editor = EditorController()
 
     private var live: [UUID: NSAttributedString] = [:]
-    private var dirty = Set<UUID>()
+    private var dirty = Set<UUID>()             // body changed, needs encoding
+    private var unsaved = Set<UUID>()           // needs writing
+    private var removed = Set<UUID>()           // file no longer needed
+    private var deletedChanged = false
+    private let storage: NoteStorage
+    private(set) lazy var appleNotes = AppleNotesSync(state: self)
     private var saveWork: DispatchWorkItem?
     private var statusWork: DispatchWorkItem?
 
     let dir: URL
-    let url: URL
-    let deletedURL: URL
     var backupsDir: URL { dir.appendingPathComponent("Backups", isDirectory: true) }
 
     init() {
-        appearanceMode = AppearanceMode(
-            rawValue: UserDefaults.standard.string(forKey: "appearanceMode") ?? ""
-        ) ?? .grey
-        let fm = FileManager.default
-        dir = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("SideNotes", isDirectory: true)
-        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        url = dir.appendingPathComponent("notes.json")
-        deletedURL = dir.appendingPathComponent("recently-deleted.json")
+        let defaults = UserDefaults.standard
+        defaults.register(defaults: ["pinned": true, "opacity": 1.0])
+        appearanceMode = AppearanceMode(rawValue: defaults.string(forKey: "appearanceMode") ?? "") ?? .grey
+        pinned = defaults.bool(forKey: "pinned")
+        opacity = min(1, max(0.3, defaults.double(forKey: "opacity")))
+        isCollapsed = defaults.bool(forKey: "isCollapsed")
+        autoSync = defaults.bool(forKey: "autoSync")
 
-        if fm.fileExists(atPath: url.path) {
-            if let data = try? Data(contentsOf: url),
-               let saved = try? JSONDecoder().decode([Note].self, from: data),
-               !saved.isEmpty {
-                notes = saved
-                // One-time safety copy of the old-format file before the upgrade rewrites it
-                let legacy = dir.appendingPathComponent("notes-before-upgrade.json")
-                if !fm.fileExists(atPath: legacy.path), saved.allSatisfy({ $0.rtfd == nil }) {
-                    try? fm.copyItem(at: url, to: legacy)
-                }
-            } else {
-                // Never silently overwrite a file we couldn't read
-                let bad = dir.appendingPathComponent("notes-unreadable-\(Int(Date().timeIntervalSince1970)).json")
-                try? fm.copyItem(at: url, to: bad)
-            }
+        // SIDENOTES_DATA_DIR lets a development build run without touching real notes
+        if let custom = ProcessInfo.processInfo.environment["SIDENOTES_DATA_DIR"], !custom.isEmpty {
+            dir = URL(fileURLWithPath: custom, isDirectory: true)
+        } else {
+            dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("SideNotes", isDirectory: true)
         }
-        if let data = try? Data(contentsOf: deletedURL),
-           let saved = try? JSONDecoder().decode([DeletedNote].self, from: data) {
-            deletedNotes = saved
-        }
-        if notes.isEmpty { notes = [Note()] }
-        selectedID = notes.first?.id
+        storage = NoteStorage(dir: dir)
+
+        let saved = storage.load()
+        notes = saved.notes
+        deletedNotes = saved.deleted
+        if saved.needsMigration { unsaved = Set(notes.map(\.id)) }
+        if notes.isEmpty { insertBlankNote() }
+        let last = defaults.string(forKey: "selectedNote").flatMap(UUID.init(uuidString:))
+        selectedID = notes.first { $0.id == last }?.id ?? notes.first?.id
         editor.state = self
+        if saved.needsMigration { saveNow() }
+        if saved.unreadable > 0 { flash("Some notes couldn’t be read. Their files were kept.") }
+    }
+
+    private func insertBlankNote() {
+        let n = Note()
+        notes.insert(n, at: 0)
+        unsaved.insert(n.id)
     }
 
     var index: Int? { notes.firstIndex { $0.id == selectedID } }
@@ -153,15 +166,24 @@ final class AppState: ObservableObject {
         scheduleSave()
     }
 
+    func rename(_ title: String) {
+        // The title field also reports unchanged text, for example when it gets focus
+        guard let i = index, notes[i].title != title else { return }
+        notes[i].title = title
+        notes[i].updatedAt = Date()
+        unsaved.insert(notes[i].id)
+        scheduleSave()
+    }
+
     func newNote() {
-        let n = Note()
-        notes.insert(n, at: 0)
-        selectedID = n.id
+        insertBlankNote()
+        selectedID = notes[0].id
         scheduleSave()
         DispatchQueue.main.async { self.editor.focus() }
     }
 
     func deleteCurrent() {
+        editor.finishDictation()
         guard let i = index else { return }
         let id = notes[i].id
         if let doc = live[id] {
@@ -174,7 +196,11 @@ final class AppState: ObservableObject {
         notes.remove(at: i)
         live[id] = nil
         dirty.remove(id)
-        if notes.isEmpty { notes = [Note()] }
+        unsaved.remove(id)
+        removed.insert(id)
+        deletedChanged = true
+        appleNotes.setDeleted(id, true)
+        if notes.isEmpty { insertBlankNote() }
         selectedID = notes.first?.id
         scheduleSave()
     }
@@ -183,6 +209,10 @@ final class AppState: ObservableObject {
         guard let i = deletedNotes.firstIndex(where: { $0.id == id }) else { return }
         let restored = deletedNotes.remove(at: i).note
         notes.insert(restored, at: 0)
+        removed.remove(id)
+        unsaved.insert(id)
+        deletedChanged = true
+        appleNotes.setDeleted(id, false)
         selectedID = restored.id
         scheduleSave()
         DispatchQueue.main.async { self.editor.focus() }
@@ -190,6 +220,7 @@ final class AppState: ObservableObject {
 
     func permanentlyDelete(_ id: UUID) {
         deletedNotes.removeAll { $0.id == id }
+        deletedChanged = true
         scheduleSave()
     }
 
@@ -211,15 +242,35 @@ final class AppState: ObservableObject {
             let (data, widths) = NoteCodec.encode(doc)
             notes[i].rtfd = data
             notes[i].imageWidths = widths
+            unsaved.insert(id)
         }
         dirty.removeAll()
-        if let data = try? JSONEncoder().encode(notes) {
-            try? data.write(to: url, options: .atomic)
+
+        let written = unsaved, gone = removed, deletedWritten = deletedChanged
+        unsaved = []
+        removed = []
+        deletedChanged = false
+        let changes = NoteStorage.Changes(notes: notes.filter { written.contains($0.id) },
+                                          order: notes.map(\.id),
+                                          deleted: deletedWritten ? deletedNotes : nil,
+                                          removed: gone)
+        storage.write(changes) { [weak self] error in
+            guard let self, error != nil else { return }
+            // Keep everything marked as unsaved so the next save tries again
+            let current = Set(self.notes.map(\.id))
+            self.unsaved.formUnion(written.intersection(current))
+            self.removed.formUnion(gone.subtracting(current))
+            self.deletedChanged = self.deletedChanged || deletedWritten
+            self.flash("Couldn’t save. Check your free disk space.")
         }
-        if let data = try? JSONEncoder().encode(deletedNotes) {
-            try? data.write(to: deletedURL, options: .atomic)
-        }
+        if autoSync { appleNotes.schedule() }
         autoBackupIfDue()
+    }
+
+    /// Saves and waits for the files to be written
+    func saveAndWait() {
+        saveNow()
+        storage.flush()
     }
 
     // MARK: Search

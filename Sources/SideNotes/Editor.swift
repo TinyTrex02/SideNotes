@@ -278,6 +278,19 @@ final class NoteTextView: NSTextView {
     var onFormat: ((Format) -> Void)?
     var onCompactURL: (() -> Bool)?
     var onWidthChange: (() -> Void)?
+    var dictation: (isActive: () -> Bool, stop: () -> Void, cancel: () -> Void, finish: () -> Void)?
+
+    /// While dictating, Return stops, Escape cancels, and typing keeps the text and carries on
+    override func keyDown(with event: NSEvent) {
+        if let dictation, dictation.isActive() {
+            switch event.keyCode {
+            case 53: dictation.cancel(); return
+            case 36, 76: dictation.stop(); return
+            default: dictation.finish()
+            }
+        }
+        super.keyDown(with: event)
+    }
 
     override func setFrameSize(_ newSize: NSSize) {
         let changed = abs(frame.width - newSize.width) > 1
@@ -303,6 +316,7 @@ final class NoteTextView: NSTextView {
             return super.performKeyEquivalent(with: event)
         }
         let shift = flags.contains(.shift)
+        if key != "c", let dictation, dictation.isActive() { dictation.finish() }
         switch key {
         case "b": onFormat?(.bold); return true
         case "i": onFormat?(.italic); return true
@@ -383,6 +397,12 @@ final class EditorController: NSObject, NSTextViewDelegate {
     let textView: NoteTextView
     let scrollView: NSScrollView
     private(set) var noteID: UUID?
+    let dictation = Dictation()
+    private var dictated: NSRange?          // where the live transcript sits in the note
+    private var dictatedPrefix = ""
+    private var dictatedSuffix = ""
+    private var caretPlaced = false         // the user has put the cursor somewhere in this note
+    private var isWritingDictation = false
 
     override init() {
         // Explicit TextKit 1 stack so image sizing behaves predictably
@@ -419,6 +439,13 @@ final class EditorController: NSObject, NSTextViewDelegate {
         tv.onFormat = { [weak self] f in self?.apply(f) }
         tv.onCompactURL = { [weak self] in self?.compactURLBeforeCursor() ?? false }
         tv.onWidthChange = { [weak self] in self?.resizeDividers() }
+        tv.dictation = (isActive: { [weak self] in self?.dictation.isActive ?? false },
+                        stop: { [weak self] in self?.dictation.stop() },
+                        cancel: { [weak self] in self?.dictation.cancel() },
+                        finish: { [weak self] in self?.dictation.finish() })
+        dictation.onPhase = { [weak self] in self?.state?.dictation = $0 }
+        dictation.onText = { [weak self] in self?.showDictation($0) }
+        dictation.onEnd = { [weak self] text, message in self?.endDictation(text, message) }
     }
 
     private var storage: NSTextStorage { textView.textStorage! }
@@ -431,23 +458,79 @@ final class EditorController: NSObject, NSTextViewDelegate {
 
     func focus() { textView.window?.makeFirstResponder(textView) }
 
-    func startDictation() {
-        guard let window = textView.window else { return }
-        if #available(macOS 14.0, *) {
-            NSApp.activate()
-        } else {
-            NSApp.activate(ignoringOtherApps: true)
+    // MARK: Dictation
+
+    func toggleDictation() {
+        if dictation.isActive { dictation.stop(); return }
+        guard noteID != nil else { return }
+        state?.query = ""
+        focus()
+        markDictationStart()
+        dictation.start()
+    }
+
+    /// Dictation goes in at the cursor, or on a new line at the end of a note that was only just opened
+    func markDictationStart() {
+        let ns = storage.string as NSString
+        let at = caretPlaced ? NSMaxRange(textView.selectedRange()) : ns.length
+        func touchesText(_ i: Int) -> Bool {
+            guard i >= 0, i < ns.length else { return false }
+            return UnicodeScalar(ns.character(at: i)).map(CharacterSet.whitespacesAndNewlines.contains) != true
         }
-        window.makeKey()
-        guard window.makeFirstResponder(textView) else { return }
-        let action = NSSelectorFromString("startDictation:")
-        if !NSApp.sendAction(action, to: NSApp, from: textView) {
-            state?.flash("Use your macOS Dictation shortcut")
+        let endsLine = at == 0 || ns.character(at: at - 1) == 10
+        dictatedPrefix = caretPlaced ? (touchesText(at - 1) ? " " : "") : (endsLine ? "" : "\n")
+        dictatedSuffix = touchesText(at) ? " " : ""
+        dictated = NSRange(location: at, length: 0)
+    }
+
+    func finishDictation() { dictation.finish() }
+
+    /// Shows the words in the note as they are recognized. Kept out of the undo history, because
+    /// each update replaces the last one.
+    private func showDictation(_ text: String) {
+        guard let range = dictated else { return }
+        let output = text.isEmpty ? "" : dictatedPrefix + text + dictatedSuffix
+        guard (storage.string as NSString).substring(with: range) != output else { return }
+        textView.undoManager?.disableUndoRegistration()
+        dictated = NSRange(location: range.location, length: writeDictation(output, over: range))
+        textView.undoManager?.enableUndoRegistration()
+    }
+
+    /// Swaps the live text for the final text as one normal edit, so a single undo removes it
+    private func endDictation(_ text: String, _ message: String?) {
+        showDictation("")
+        if let range = dictated, !text.isEmpty {
+            textView.breakUndoCoalescing()
+            writeDictation(dictatedPrefix + text + dictatedSuffix, over: range)
+            textView.breakUndoCoalescing()
         }
+        dictated = nil
+        if let message { state?.flash(message) }
+    }
+
+    @discardableResult
+    private func writeDictation(_ text: String, over range: NSRange) -> Int {
+        isWritingDictation = true
+        defer { isWritingDictation = false }
+        guard textView.shouldChangeText(in: range, replacementString: text) else { return range.length }
+        var attrs = textView.typingAttributes
+        attrs.removeValue(forKey: .link)
+        storage.replaceCharacters(in: range, with: NSAttributedString(string: text, attributes: attrs))
+        textView.didChangeText()
+        let end = NSRange(location: range.location + (text as NSString).length, length: 0)
+        textView.setSelectedRange(end)
+        textView.scrollRangeToVisible(end)
+        return (text as NSString).length
+    }
+
+    /// Other edits would move the live transcript, so they wait until dictation has ended
+    func textView(_ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString: String?) -> Bool {
+        dictated == nil || isWritingDictation
     }
 
     func show(_ id: UUID?) {
         guard id != noteID else { return }
+        finishDictation()
         noteID = id
         let doc = id.flatMap { state?.document(for: $0) } ?? NSAttributedString()
         storage.setAttributedString(doc)
@@ -455,6 +538,7 @@ final class EditorController: NSObject, NSTextViewDelegate {
         textView.undoManager?.removeAllActions()
         textView.setSelectedRange(NSRange(location: 0, length: 0))
         textView.scrollRangeToVisible(NSRange(location: 0, length: 0))
+        caretPlaced = false
         resizeDividers()
         refreshImageSelection()
         refreshFormattingState()
@@ -469,6 +553,7 @@ final class EditorController: NSObject, NSTextViewDelegate {
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
+        caretPlaced = true
         refreshImageSelection()
         refreshFormattingState()
     }
@@ -509,6 +594,7 @@ final class EditorController: NSObject, NSTextViewDelegate {
     // MARK: Formatting
 
     func apply(_ f: Format) {
+        finishDictation()
         let r = textView.selectedRange()
         if r.length == 0 {
             var attrs = textView.typingAttributes
@@ -552,6 +638,7 @@ final class EditorController: NSObject, NSTextViewDelegate {
     }
 
     func applySize(_ size: TextSize) {
+        finishDictation()
         let range = textView.selectedRange()
         if range.length == 0 {
             var attrs = textView.typingAttributes
@@ -609,6 +696,7 @@ final class EditorController: NSObject, NSTextViewDelegate {
     // MARK: Images
 
     func insertImagesFromDisk() {
+        finishDictation()
         guard let window = textView.window else { return }
         let op = NSOpenPanel()
         op.allowedContentTypes = [.image]
@@ -707,6 +795,7 @@ final class EditorController: NSObject, NSTextViewDelegate {
     }
 
     func insertDivider() {
+        finishDictation()
         focus()
         let selection = textView.selectedRange()
         let ns = storage.string as NSString
@@ -719,6 +808,7 @@ final class EditorController: NSObject, NSTextViewDelegate {
     }
 
     func insertCheckbox() {
+        finishDictation()
         focus()
         let selection = textView.selectedRange()
         let ns = storage.string as NSString

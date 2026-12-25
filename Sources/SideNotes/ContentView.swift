@@ -11,7 +11,7 @@ struct ContentView: View {
     var body: some View {
         Group {
             if state.isCollapsed {
-                CollapsedDotView { state.isCollapsed = false }
+                CollapsedDotView()
             } else {
                 expandedPanel
             }
@@ -284,9 +284,20 @@ struct ContentView: View {
 
     // MARK: Footer
     private var footer: some View {
-        ViewThatFits(in: .horizontal) {
-            footerRow(showCounts: true, opacityWidth: 70)
-            footerRow(showCounts: false, opacityWidth: 48)
+        VStack(alignment: .leading, spacing: 5) {
+            if let message = state.status {
+                Text(message).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            }
+            if state.dictation != .idle {
+                DictationBar(meter: state.editor.dictation.meter, phase: state.dictation,
+                             cancel: { state.editor.dictation.cancel() },
+                             stop: { state.editor.dictation.stop() })
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    footerRow(showCounts: true, opacityWidth: 70)
+                    footerRow(showCounts: false, opacityWidth: 48)
+                }
+            }
         }
         .buttonStyle(.borderless)
         .font(.callout)
@@ -296,14 +307,11 @@ struct ContentView: View {
     private func footerRow(showCounts: Bool, opacityWidth: CGFloat) -> some View {
         let counts = state.currentCounts
         return HStack(spacing: 12) {
-            Button {
-                state.query = ""
-                DispatchQueue.main.async { state.editor.startDictation() }
-            } label: {
+            Button { state.editor.toggleDictation() } label: {
                 Image(systemName: "mic").frame(width: 22, height: 20)
             }
-            .help("Start macOS Dictation")
             .accessibilityLabel("Dictate into note")
+            .help("Dictate into note (⇧⌥⌘N from anywhere)")
 
             shareMenu
 
@@ -322,13 +330,7 @@ struct ContentView: View {
                     .fixedSize()
             }
 
-            if let s = state.status {
-                Text(s)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            } else if state.appearanceMode == .grey {
+            if state.appearanceMode == .grey {
                 Image(systemName: "circle.lefthalf.filled").foregroundStyle(.secondary)
                 Slider(value: $state.opacity, in: 0.3...1.0)
                     .frame(width: opacityWidth)
@@ -345,7 +347,8 @@ struct ContentView: View {
                 state.flash("Copied")
             }
             Divider()
-            Button("Send All to Apple Notes") { state.sendAllToAppleNotes() }
+            Button("Sync to Apple Notes Now") { state.appleNotes.sync(manual: true) }
+            Toggle("Sync Automatically", isOn: $state.autoSync)
             Button("Email All Notes…") { state.emailAllNotes() }
             Divider()
             Button("Back Up Now") { state.backupNow() }
@@ -369,12 +372,7 @@ struct ContentView: View {
     private var titleBinding: Binding<String> {
         Binding(
             get: { state.index.map { state.notes[$0].title } ?? "" },
-            set: { new in
-                guard let i = state.index else { return }
-                state.notes[i].title = new
-                state.notes[i].updatedAt = Date()
-                state.scheduleSave()
-            }
+            set: { state.rename($0) }
         )
     }
 }
@@ -510,44 +508,95 @@ private struct NoteBrowserView: View {
     }
 }
 
-private struct CollapsedDotView: View {
-    @EnvironmentObject var state: AppState
-    let expand: () -> Void
-    @State private var hovering = false
+private struct DictationBar: View {
+    @ObservedObject var meter: DictationMeter
+    let phase: DictationPhase
+    let cancel: () -> Void
+    let stop: () -> Void
 
     var body: some View {
-        Button(action: expand) {
-            ZStack {
-                Group {
-                    if state.appearanceMode == .dark {
-                        Circle().fill(Color.black)
-                    } else {
-                        Circle().fill(.regularMaterial)
+        HStack(spacing: 10) {
+            Button(action: cancel) {
+                Image(systemName: "xmark.circle.fill").font(.title3).foregroundStyle(.secondary)
+            }
+            .help("Discard dictation (Esc)")
+            .accessibilityLabel("Discard dictation")
+
+            if phase == .listening {
+                HStack(spacing: 2) {
+                    ForEach(meter.levels.indices, id: \.self) { i in
+                        Capsule()
+                            .fill(Color.accentColor)
+                            .frame(maxWidth: 3)
+                            .frame(height: 3 + 17 * CGFloat(meter.levels[i]))
                     }
                 }
-                .shadow(color: .black.opacity(0.22), radius: 8, y: 3)
-                Circle()
-                    .stroke(Color.accentColor.opacity(hovering ? 0.9 : 0.55), lineWidth: 2)
-                    .padding(4)
-                Circle()
-                    .fill(Color.accentColor)
-                    .frame(width: hovering ? 13 : 10, height: hovering ? 13 : 10)
-                ForEach(0..<3, id: \.self) { index in
-                    Circle()
-                        .fill(Color.accentColor.opacity(0.72))
-                        .frame(width: 4, height: 4)
-                        .offset(y: -15)
-                        .rotationEffect(.degrees(Double(index) * 120 + (hovering ? 60 : 0)))
+                .frame(maxWidth: .infinity)
+                .frame(height: 20)
+                .animation(.linear(duration: 0.08), value: meter.levels)
+                .accessibilityHidden(true)
+
+                if let start = meter.startedAt {
+                    Text(start, style: .timer)
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                }
+            } else {
+                ProgressView().controlSize(.small)
+                Text(phase == .finishing ? "Finishing…" : "Getting ready…")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            Button(action: stop) {
+                Image(systemName: "stop.circle.fill").font(.title2).foregroundStyle(.red)
+            }
+            .disabled(phase == .finishing)
+            .help("Stop and keep the text (Return)")
+            .accessibilityLabel("Stop dictation and keep the text")
+        }
+        .frame(height: 22)
+    }
+}
+
+private struct CollapsedDotView: View {
+    @EnvironmentObject var state: AppState
+    @State private var hovering = false
+    @State private var lifted = false
+
+    private var active: Bool { hovering || lifted }
+
+    var body: some View {
+        ZStack {
+            Group {
+                if state.appearanceMode == .dark {
+                    Circle().fill(Color.black)
+                } else {
+                    Circle().fill(.regularMaterial)
                 }
             }
-            .padding(3)
-            .contentShape(Circle())
-            .scaleEffect(hovering ? 1.06 : 1)
+            .shadow(color: .black.opacity(lifted ? 0.4 : 0.22), radius: lifted ? 5 : 8, y: 3)
+            Circle()
+                .stroke(Color.accentColor.opacity(active ? 0.9 : 0.55), lineWidth: 2)
+                .padding(4)
+            Circle()
+                .fill(Color.accentColor)
+                .frame(width: active ? 13 : 10, height: active ? 13 : 10)
+            ForEach(0..<3, id: \.self) { index in
+                Circle()
+                    .fill(Color.accentColor.opacity(0.72))
+                    .frame(width: 4, height: 4)
+                    .offset(y: -15)
+                    .rotationEffect(.degrees(Double(index) * 120 + (active ? 60 : 0)))
+            }
         }
-        .buttonStyle(.plain)
-        .help("Open SideNotes")
-        .onHover { hovering = $0 }
-        .animation(.spring(response: 0.28, dampingFraction: 0.68), value: hovering)
         .padding(3)
+        .scaleEffect(lifted ? 1.12 : hovering ? 1.06 : 1)
+        .animation(.spring(response: 0.28, dampingFraction: 0.68), value: hovering)
+        .animation(.spring(response: 0.28, dampingFraction: 0.68), value: lifted)
+        .padding(3)
+        .overlay(DotHandle(hovering: $hovering, lifted: $lifted) { state.isCollapsed = false })
     }
 }

@@ -1,16 +1,17 @@
 import AppKit
 import Carbon
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let state = AppState()
     var panel: SidePanel!
     var statusItem: NSStatusItem!
-    var hotKey: HotKey?
+    private var hotKeys: [HotKey] = []
     private let statusMenu = NSMenu()
+    private var autoSyncItem: NSMenuItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         panel = SidePanel(state: state)
-        state.hide = { [weak self] in self?.panel.orderOut(nil) }
+        state.hide = { [weak self] in self?.hidePanel() }
 
         installEditMenu()
 
@@ -23,8 +24,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.button?.toolTip = "Open SideNotes (⌥⌘N). Right-click for more actions."
         let menu = statusMenu
         add(menu, "Open Notes", #selector(showPanel))
+        let dictate = add(menu, "Dictate a Note", #selector(dictate))
+        dictate.keyEquivalent = "n"
+        dictate.keyEquivalentModifierMask = [.option, .command, .shift]
         menu.addItem(.separator())
-        add(menu, "Send All to Apple Notes", #selector(sendToNotes))
+        add(menu, "Sync to Apple Notes Now", #selector(syncNow))
+        autoSyncItem = add(menu, "Sync Automatically", #selector(toggleAutoSync))
+        menu.delegate = self
         add(menu, "Email All Notes…", #selector(emailNotes))
         add(menu, "Back Up Now", #selector(backup))
         add(menu, "Show Backups in Finder", #selector(showBackups))
@@ -32,13 +38,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(withTitle: "Quit SideNotes", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
         // Global shortcut: Option + Command + N
-        hotKey = HotKey(keyCode: UInt32(kVK_ANSI_N),
-                        modifiers: UInt32(optionKey | cmdKey)) { [weak self] in
+        hotKeys.append(HotKey(keyCode: UInt32(kVK_ANSI_N), modifiers: UInt32(optionKey | cmdKey)) { [weak self] in
             self?.toggle()
-        }
+        })
+        // Add Shift to dictate from anywhere
+        hotKeys.append(HotKey(keyCode: UInt32(kVK_ANSI_N),
+                              modifiers: UInt32(optionKey | cmdKey | shiftKey)) { [weak self] in
+            self?.dictate()
+        })
 
-        panel.showOnRight(focusEditor: false)
+        panel.restore()
         state.autoBackupIfDue()
+        if state.autoSync { state.appleNotes.schedule() }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
@@ -51,12 +62,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        state.saveNow()
+        state.editor.finishDictation()
+        panel.saveFrame()
+        state.saveAndWait()
     }
 
-    private func add(_ menu: NSMenu, _ title: String, _ action: Selector) {
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        autoSyncItem?.state = state.autoSync ? .on : .off
+    }
+
+    @discardableResult
+    private func add(_ menu: NSMenu, _ title: String, _ action: Selector) -> NSMenuItem {
         let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
         item.target = self
+        return item
     }
 
     /// Menu-bar apps have no Edit menu, so ⌘C / ⌘V / ⌘Z wouldn't work in text fields without this.
@@ -78,7 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let find = edit.addItem(withTitle: "Find", action: #selector(focusSearch), keyEquivalent: "f")
         find.target = self
         edit.addItem(.separator())
-        add(edit, "Start Dictation", #selector(startDictation))
+        add(edit, "Start or Stop Note Dictation", #selector(dictate))
         editItem.submenu = edit
         main.addItem(editItem)
         NSApp.mainMenu = main
@@ -95,17 +114,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func showPanel() { panel?.showOnRight() }
 
-    @objc private func startDictation() { state.editor.startDictation() }
+    @objc private func dictate() {
+        if !state.editor.dictation.isActive { showPanel() }
+        state.editor.toggleDictation()
+    }
+
+    private func hidePanel() {
+        state.editor.finishDictation()
+        panel.orderOut(nil)
+    }
 
     @objc func toggle() {
         if panel.isVisible && panel.isOnActiveSpace && panel.occlusionState.contains(.visible) && !state.isCollapsed {
-            panel.orderOut(nil)
+            hidePanel()
         } else {
             showPanel()
         }
     }
     @objc func focusSearch() { NotificationCenter.default.post(name: .focusSearch, object: nil) }
-    @objc func sendToNotes() { showPanel(); state.sendAllToAppleNotes() }
+    @objc func syncNow() { showPanel(); state.appleNotes.sync(manual: true) }
+    @objc func toggleAutoSync() { state.autoSync.toggle() }
     @objc func emailNotes() { state.emailAllNotes() }
     @objc func backup() { showPanel(); state.backupNow() }
     @objc func showBackups() { state.showBackups() }

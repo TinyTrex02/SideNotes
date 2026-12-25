@@ -9,7 +9,10 @@ final class SidePanel: NSPanel {
     private var hasPlacedPanel = false
     private static let expandedStyle: NSWindow.StyleMask = [.nonactivatingPanel, .resizable]
     private var expandedFrame: NSRect?
+    private var dotMoved = false            // moved since the panel was collapsed
     private let dotSize = NSSize(width: 52, height: 52)
+    private static let panelKey = "panelFrame"
+    private static let dotKey = "dotOrigin"
 
     init(state: AppState) {
         self.state = state
@@ -51,6 +54,47 @@ final class SidePanel: NSPanel {
 
     override var canBecomeKey: Bool { true }
 
+    // MARK: Remembering positions
+
+    /// First appearance after launch: same place and same shape as last time
+    func restore() {
+        let saved = UserDefaults.standard.string(forKey: Self.panelKey).map(NSRectFromString)
+        if let saved, saved.width >= minSize.width, saved.height >= minSize.height, Self.isOnScreen(saved) {
+            setFrame(saved, display: true)
+            hasPlacedPanel = true
+        } else {
+            placePanelIfNeeded()
+        }
+        if state.isCollapsed { setCollapsed(true, animated: false) }
+        orderFrontRegardless()
+    }
+
+    func saveFrame() {
+        guard hasPlacedPanel else { return }
+        let panel = state.isCollapsed ? expandedFrame : frame
+        if let panel { UserDefaults.standard.set(NSStringFromRect(panel), forKey: Self.panelKey) }
+    }
+
+    private static func isOnScreen(_ rect: NSRect) -> Bool {
+        NSScreen.screens.contains { $0.visibleFrame.insetBy(dx: -1, dy: -1).contains(rect) }
+    }
+
+    // MARK: Dot
+
+    /// Slides the dot to the closest screen edge and remembers the spot
+    func dropDot() {
+        dotMoved = true
+        let origin = DotPlacement.snapped(frame, in: visibleFrame(around: frame))
+        UserDefaults.standard.set(NSStringFromPoint(origin), forKey: Self.dotKey)
+        animate(to: NSRect(origin: origin, size: dotSize), duration: 0.18)
+    }
+
+    private func visibleFrame(around rect: NSRect) -> NSRect {
+        let center = NSPoint(x: rect.midX, y: rect.midY)
+        let screen = NSScreen.screens.first { $0.frame.contains(center) } ?? self.screen ?? NSScreen.main
+        return screen?.visibleFrame ?? rect
+    }
+
     func showOnRight(focusEditor: Bool = true) {
         if state.isCollapsed {
             state.isCollapsed = false
@@ -65,13 +109,24 @@ final class SidePanel: NSPanel {
     }
 
     func repositionIfNeeded() {
+        if state.isCollapsed {
+            if !Self.isOnScreen(frame) {
+                let origin = DotPlacement.snapped(frame, in: visibleFrame(around: frame))
+                setFrameOrigin(origin)
+            }
+        } else {
+            placePanelIfNeeded()
+        }
+    }
+
+    private func placePanelIfNeeded() {
         let screens = NSScreen.screens
         let mouse = NSEvent.mouseLocation
         guard let screen = screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main else { return }
         if !hasPlacedPanel {
             placeOnRight(in: screen.visibleFrame, size: NSSize(width: frame.width, height: screen.visibleFrame.height))
             hasPlacedPanel = true
-        } else if !screens.contains(where: { $0.visibleFrame.contains(frame) }) {
+        } else if !Self.isOnScreen(frame) {
             placeOnRight(in: screen.visibleFrame, size: frame.size)
         }
     }
@@ -83,21 +138,32 @@ final class SidePanel: NSPanel {
                         width: width, height: height), display: true)
     }
 
-    private func setCollapsed(_ collapsed: Bool) {
+    private func setCollapsed(_ collapsed: Bool, animated: Bool = true) {
         if collapsed {
+            state.editor.finishDictation()
             expandedFrame = frame
-            let target = NSRect(x: frame.maxX - dotSize.width - 8,
+            dotMoved = false
+            saveFrame()
+            var target = NSRect(x: frame.maxX - dotSize.width - 8,
                                 y: frame.maxY - dotSize.height - 8,
                                 width: dotSize.width,
                                 height: dotSize.height)
+            if let saved = UserDefaults.standard.string(forKey: Self.dotKey) {
+                let spot = NSRect(origin: NSPointFromString(saved), size: dotSize)
+                target.origin = Self.isOnScreen(spot) ? spot.origin
+                    : DotPlacement.snapped(spot, in: visibleFrame(around: spot))
+            }
             minSize = dotSize
             styleMask = [.nonactivatingPanel, .borderless]
-            isMovableByWindowBackground = true
-            animate(to: target)
+            isMovableByWindowBackground = false     // DotHandle does the dragging
+            if animated { animate(to: target) } else { setFrame(target, display: true) }
         } else {
-            let target = expandedFrame.flatMap { saved in
-                NSScreen.screens.contains(where: { $0.visibleFrame.contains(saved) }) ? saved : nil
-            } ?? expandedFrameOnCurrentScreen()
+            var target = expandedFrame ?? expandedFrameOnCurrentScreen()
+            if dotMoved {
+                target = DotPlacement.panel(size: target.size, near: frame, in: visibleFrame(around: frame))
+            } else if !Self.isOnScreen(target) {
+                target = expandedFrameOnCurrentScreen()
+            }
             styleMask = Self.expandedStyle
             minSize = NSSize(width: 280, height: 300)
             isMovableByWindowBackground = true
@@ -116,9 +182,9 @@ final class SidePanel: NSPanel {
         return NSRect(x: visible.maxX - 380, y: visible.minY, width: 380, height: visible.height)
     }
 
-    private func animate(to target: NSRect) {
+    private func animate(to target: NSRect, duration: TimeInterval = 0.26) {
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.26
+            context.duration = duration
             context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             animator().setFrame(target, display: true)
         }
