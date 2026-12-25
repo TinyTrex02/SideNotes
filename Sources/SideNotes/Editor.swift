@@ -423,7 +423,7 @@ final class EditorController: NSObject, NSTextViewDelegate {
         tv.importsGraphics = true
         tv.allowsUndo = true
         tv.drawsBackground = false
-        tv.textContainerInset = NSSize(width: 8, height: 10)
+        tv.textContainerInset = NSSize(width: 8, height: 6)
         tv.typingAttributes = TextStyle.defaultAttributes
         textView = tv
 

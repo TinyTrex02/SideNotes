@@ -23,9 +23,13 @@ It suits note-taking alongside something else: a podcast, a lecture, a call, or 
 
 ### A dot that stays out of the way
 
-Shrink the panel to a dot. Click it to open your notes, or hold and drag it somewhere else. It snaps to the nearest edge and stays there, even after a restart.
+Click the yellow button to shrink the panel to a dot. Click the dot to open your notes, or hold and drag it somewhere else. It snaps to the nearest edge and stays there, even after a restart.
 
 ![The SideNotes dot being moved across the screen](docs/images/dot.jpg)
+
+### Easy to move
+
+Drag the panel by the top bar or any empty space around the buttons. It stays where you leave it, even partly off the screen.
 
 ### Talk instead of typing
 

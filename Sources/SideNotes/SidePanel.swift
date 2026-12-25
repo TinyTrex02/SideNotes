@@ -11,6 +11,7 @@ final class SidePanel: NSPanel {
     private var expandedFrame: NSRect?
     private var dotMoved = false            // moved since the panel was collapsed
     private let dotSize = NSSize(width: 52, height: 52)
+    private static let smallestPanel = NSSize(width: 300, height: 300)    // leaves room to grab the toolbar
     private static let panelKey = "panelFrame"
     private static let dotKey = "dotOrigin"
 
@@ -29,8 +30,8 @@ final class SidePanel: NSPanel {
         isOpaque = false
         backgroundColor = .clear
         hasShadow = true
-        isMovableByWindowBackground = true
-        minSize = NSSize(width: 280, height: 300)
+        isMovableByWindowBackground = false     // WindowDragArea and DotHandle do the dragging
+        minSize = Self.smallestPanel
         contentView = NSHostingView(rootView: ContentView().environmentObject(state))
 
         state.$pinned.sink { [weak self] p in
@@ -58,8 +59,10 @@ final class SidePanel: NSPanel {
 
     /// First appearance after launch: same place and same shape as last time
     func restore() {
-        let saved = UserDefaults.standard.string(forKey: Self.panelKey).map(NSRectFromString)
-        if let saved, saved.width >= minSize.width, saved.height >= minSize.height, Self.isOnScreen(saved) {
+        var saved = UserDefaults.standard.string(forKey: Self.panelKey).map(NSRectFromString) ?? .zero
+        saved.size.width = max(saved.width, minSize.width)
+        saved.size.height = max(saved.height, minSize.height)
+        if UserDefaults.standard.object(forKey: Self.panelKey) != nil, Self.isReachable(saved) {
             setFrame(saved, display: true)
             hasPlacedPanel = true
         } else {
@@ -77,6 +80,15 @@ final class SidePanel: NSPanel {
 
     private static func isOnScreen(_ rect: NSRect) -> Bool {
         NSScreen.screens.contains { $0.visibleFrame.insetBy(dx: -1, dy: -1).contains(rect) }
+    }
+
+    /// The panel may hang off the screen, as long as enough of its top stays visible to grab
+    private static func isReachable(_ rect: NSRect) -> Bool {
+        let bar = NSRect(x: rect.minX, y: rect.maxY - 54, width: rect.width, height: 54)
+        return NSScreen.screens.contains {
+            let visible = $0.visibleFrame.intersection(bar)
+            return visible.width >= 100 && visible.height >= 30
+        }
     }
 
     // MARK: Dot
@@ -126,7 +138,7 @@ final class SidePanel: NSPanel {
         if !hasPlacedPanel {
             placeOnRight(in: screen.visibleFrame, size: NSSize(width: frame.width, height: screen.visibleFrame.height))
             hasPlacedPanel = true
-        } else if !Self.isOnScreen(frame) {
+        } else if !Self.isReachable(frame) {
             placeOnRight(in: screen.visibleFrame, size: frame.size)
         }
     }
@@ -155,18 +167,16 @@ final class SidePanel: NSPanel {
             }
             minSize = dotSize
             styleMask = [.nonactivatingPanel, .borderless]
-            isMovableByWindowBackground = false     // DotHandle does the dragging
             if animated { animate(to: target) } else { setFrame(target, display: true) }
         } else {
             var target = expandedFrame ?? expandedFrameOnCurrentScreen()
             if dotMoved {
                 target = DotPlacement.panel(size: target.size, near: frame, in: visibleFrame(around: frame))
-            } else if !Self.isOnScreen(target) {
+            } else if !Self.isReachable(target) {
                 target = expandedFrameOnCurrentScreen()
             }
             styleMask = Self.expandedStyle
-            minSize = NSSize(width: 280, height: 300)
-            isMovableByWindowBackground = true
+            minSize = Self.smallestPanel
             animate(to: target)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
@@ -187,6 +197,8 @@ final class SidePanel: NSPanel {
             context.duration = duration
             context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             animator().setFrame(target, display: true)
+        } completionHandler: { [weak self] in
+            self?.invalidateShadow()        // follow the new outline
         }
     }
 }
