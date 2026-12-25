@@ -285,12 +285,18 @@ struct ContentView: View {
     // MARK: Footer
     private var footer: some View {
         VStack(alignment: .leading, spacing: 5) {
-            if let message = state.dictationStatus ?? state.status {
+            if let message = state.status {
                 Text(message).font(.caption).foregroundStyle(.secondary).lineLimit(2)
             }
-            ViewThatFits(in: .horizontal) {
-                footerRow(showCounts: true, opacityWidth: 70)
-                footerRow(showCounts: false, opacityWidth: 48)
+            if state.dictation != .idle {
+                DictationBar(meter: state.editor.dictation.meter, phase: state.dictation,
+                             cancel: { state.editor.dictation.cancel() },
+                             stop: { state.editor.dictation.stop() })
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    footerRow(showCounts: true, opacityWidth: 70)
+                    footerRow(showCounts: false, opacityWidth: 48)
+                }
             }
         }
         .buttonStyle(.borderless)
@@ -301,14 +307,11 @@ struct ContentView: View {
     private func footerRow(showCounts: Bool, opacityWidth: CGFloat) -> some View {
         let counts = state.currentCounts
         return HStack(spacing: 12) {
-            let dictating = state.dictationStatus != nil
-            Button { state.editor.startDictation() } label: {
-                Image(systemName: dictating ? "stop.circle.fill" : "mic")
-                    .foregroundStyle(dictating ? Color.red : Color.primary)
-                    .frame(width: 22, height: 20)
+            Button { state.editor.toggleDictation() } label: {
+                Image(systemName: "mic").frame(width: 22, height: 20)
             }
-            .accessibilityLabel(dictating ? "Stop and insert dictation" : "Dictate into note")
-            .help(dictating ? "Stop and insert dictation" : "Dictate into note")
+            .accessibilityLabel("Dictate into note")
+            .help("Dictate into note (⇧⌥⌘N from anywhere)")
 
             shareMenu
 
@@ -501,6 +504,59 @@ private struct NoteBrowserView: View {
     private func preview(_ note: Note) -> String {
         let text = note.plain.trimmingCharacters(in: .whitespacesAndNewlines)
         return text.isEmpty ? "No text" : text
+    }
+}
+
+private struct DictationBar: View {
+    @ObservedObject var meter: DictationMeter
+    let phase: DictationPhase
+    let cancel: () -> Void
+    let stop: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button(action: cancel) {
+                Image(systemName: "xmark.circle.fill").font(.title3).foregroundStyle(.secondary)
+            }
+            .help("Discard dictation (Esc)")
+            .accessibilityLabel("Discard dictation")
+
+            if phase == .listening {
+                HStack(spacing: 2) {
+                    ForEach(meter.levels.indices, id: \.self) { i in
+                        Capsule()
+                            .fill(Color.accentColor)
+                            .frame(maxWidth: 3)
+                            .frame(height: 3 + 17 * CGFloat(meter.levels[i]))
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 20)
+                .animation(.linear(duration: 0.08), value: meter.levels)
+                .accessibilityHidden(true)
+
+                if let start = meter.startedAt {
+                    Text(start, style: .timer)
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                }
+            } else {
+                ProgressView().controlSize(.small)
+                Text(phase == .finishing ? "Finishing…" : "Getting ready…")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            Button(action: stop) {
+                Image(systemName: "stop.circle.fill").font(.title2).foregroundStyle(.red)
+            }
+            .disabled(phase == .finishing)
+            .help("Stop and keep the text (Return)")
+            .accessibilityLabel("Stop dictation and keep the text")
+        }
+        .frame(height: 22)
     }
 }
 

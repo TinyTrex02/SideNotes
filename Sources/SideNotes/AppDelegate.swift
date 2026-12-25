@@ -5,7 +5,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let state = AppState()
     var panel: SidePanel!
     var statusItem: NSStatusItem!
-    var hotKey: HotKey?
+    private var hotKeys: [HotKey] = []
     private let statusMenu = NSMenu()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -23,6 +23,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.button?.toolTip = "Open SideNotes (⌥⌘N). Right-click for more actions."
         let menu = statusMenu
         add(menu, "Open Notes", #selector(showPanel))
+        let dictate = add(menu, "Dictate a Note", #selector(dictate))
+        dictate.keyEquivalent = "n"
+        dictate.keyEquivalentModifierMask = [.option, .command, .shift]
         menu.addItem(.separator())
         add(menu, "Send All to Apple Notes", #selector(sendToNotes))
         add(menu, "Email All Notes…", #selector(emailNotes))
@@ -32,10 +35,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(withTitle: "Quit SideNotes", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
         // Global shortcut: Option + Command + N
-        hotKey = HotKey(keyCode: UInt32(kVK_ANSI_N),
-                        modifiers: UInt32(optionKey | cmdKey)) { [weak self] in
+        hotKeys.append(HotKey(keyCode: UInt32(kVK_ANSI_N), modifiers: UInt32(optionKey | cmdKey)) { [weak self] in
             self?.toggle()
-        }
+        })
+        // Add Shift to dictate from anywhere
+        hotKeys.append(HotKey(keyCode: UInt32(kVK_ANSI_N),
+                              modifiers: UInt32(optionKey | cmdKey | shiftKey)) { [weak self] in
+            self?.dictate()
+        })
 
         panel.restore()
         state.autoBackupIfDue()
@@ -56,9 +63,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         state.saveAndWait()
     }
 
-    private func add(_ menu: NSMenu, _ title: String, _ action: Selector) {
+    @discardableResult
+    private func add(_ menu: NSMenu, _ title: String, _ action: Selector) -> NSMenuItem {
         let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
         item.target = self
+        return item
     }
 
     /// Menu-bar apps have no Edit menu, so ⌘C / ⌘V / ⌘Z wouldn't work in text fields without this.
@@ -80,7 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let find = edit.addItem(withTitle: "Find", action: #selector(focusSearch), keyEquivalent: "f")
         find.target = self
         edit.addItem(.separator())
-        add(edit, "Start or Stop Note Dictation", #selector(startDictation))
+        add(edit, "Start or Stop Note Dictation", #selector(dictate))
         editItem.submenu = edit
         main.addItem(editItem)
         NSApp.mainMenu = main
@@ -97,7 +106,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func showPanel() { panel?.showOnRight() }
 
-    @objc private func startDictation() { state.editor.startDictation() }
+    @objc private func dictate() {
+        if !state.editor.dictation.isActive { showPanel() }
+        state.editor.toggleDictation()
+    }
 
     private func hidePanel() {
         state.editor.finishDictation()
