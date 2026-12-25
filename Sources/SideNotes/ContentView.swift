@@ -6,7 +6,6 @@ struct ContentView: View {
     @FocusState private var searchFocused: Bool
     @FocusState private var titleFocused: Bool
     @State private var browser: NoteBrowserMode?
-    @State private var searchOpen = false
 
     static let cornerRadius: CGFloat = 24
 
@@ -26,14 +25,15 @@ struct ContentView: View {
             NoteBrowserView(mode: mode)
                 .environmentObject(state)
         }
-        .onReceive(NotificationCenter.default.publisher(for: .focusSearch)) { _ in openSearch() }
+        .onReceive(NotificationCenter.default.publisher(for: .focusSearch)) { _ in searchFocused = true }
     }
 
     private var expandedPanel: some View {
         let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
         return VStack(spacing: 0) {
             toolbar
-            if searchOpen { searchField }
+            searchField
+            formatBar
             ZStack {
                 VStack(spacing: 0) {
                     titleField
@@ -42,7 +42,6 @@ struct ContentView: View {
                 if searching { results }
             }
             .padding(.horizontal, 10)       // a strip down each side to grab
-            formatBar
             footer
         }
         .background(WindowDragArea())
@@ -64,9 +63,6 @@ struct ContentView: View {
             Spacer(minLength: 0)
             HStack(spacing: 0) {
                 notesMenu
-                toolbarButton("magnifyingglass", "Search all notes (⌘F)") {
-                    if searchOpen { closeSearch() } else { openSearch() }
-                }
                 toolbarButton(state.appearanceMode.icon, state.appearanceMode == .grey
                               ? "Switch to matte-black dark mode" : "Switch to translucent grey mode") {
                     state.appearanceMode = state.appearanceMode == .grey ? .dark : .grey
@@ -75,6 +71,7 @@ struct ContentView: View {
                               state.pinned ? "Unpin SideNotes" : "Pin SideNotes above other windows") {
                     state.pinned.toggle()
                 }
+                toolbarButton("circle.dotted.circle", "Shrink to the floating dot") { state.isCollapsed = true }
             }
             .controlGroup()
             toolbarButton("square.and.pencil", "New note") { state.newNote() }
@@ -133,34 +130,27 @@ struct ContentView: View {
     private var searchField: some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Search all notes", text: $state.query)
+            TextField("Search all notes (⌘F)", text: $state.query)
                 .textFieldStyle(.plain)
                 .focused($searchFocused)
                 .onSubmit {
-                    if let first = state.searchResults.first {
-                        state.openFromSearch(first.id)
-                        searchOpen = false
-                    }
+                    if let first = state.searchResults.first { state.openFromSearch(first.id) }
                 }
                 .onExitCommand { closeSearch() }
-            Button { closeSearch() } label: { Image(systemName: "xmark.circle.fill") }
-                .buttonStyle(.borderless)
-                .foregroundStyle(.secondary)
-                .accessibilityLabel("Close search")
+            if !state.query.isEmpty {
+                Button { closeSearch() } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Clear search")
+            }
         }
         .controlGroup()
         .padding(.horizontal, 14)
         .padding(.bottom, 8)
     }
 
-    private func openSearch() {
-        searchOpen = true
-        DispatchQueue.main.async { searchFocused = true }
-    }
-
     private func closeSearch() {
         state.query = ""
-        searchOpen = false
         state.editor.focus()
     }
 
@@ -186,7 +176,7 @@ struct ContentView: View {
         }
         .buttonStyle(.borderless)
         .padding(.horizontal, 14)
-        .padding(.top, 8)
+        .padding(.bottom, 10)
     }
 
     private func formatControls(showSizeTitle: Bool) -> some View {
@@ -287,10 +277,7 @@ struct ContentView: View {
                         .padding(14)
                 }
                 ForEach(found) { n in
-                    Button {
-                        state.openFromSearch(n.id)
-                        searchOpen = false
-                    } label: {
+                    Button { state.openFromSearch(n.id) } label: {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(n.title.isEmpty ? "Untitled" : n.title)
                                 .font(.headline)
