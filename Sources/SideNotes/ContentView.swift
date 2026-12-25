@@ -4,7 +4,11 @@ import AppKit
 struct ContentView: View {
     @EnvironmentObject var state: AppState
     @FocusState private var searchFocused: Bool
+    @FocusState private var titleFocused: Bool
     @State private var browser: NoteBrowserMode?
+    @State private var searchOpen = false
+
+    static let cornerRadius: CGFloat = 24
 
     private var searching: Bool { !state.query.trimmingCharacters(in: .whitespaces).isEmpty }
 
@@ -22,22 +26,26 @@ struct ContentView: View {
             NoteBrowserView(mode: mode)
                 .environmentObject(state)
         }
-        .onReceive(NotificationCenter.default.publisher(for: .focusSearch)) { _ in searchFocused = true }
+        .onReceive(NotificationCenter.default.publisher(for: .focusSearch)) { _ in openSearch() }
     }
 
     private var expandedPanel: some View {
-        VStack(spacing: 0) {
-            header
-            panelDivider
-            formatBar
-            panelDivider
+        let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
+        return VStack(spacing: 0) {
+            toolbar
+            if searchOpen { searchField }
             ZStack {
-                RichEditor(controller: state.editor, noteID: state.selectedID)
+                VStack(spacing: 0) {
+                    titleField
+                    RichEditor(controller: state.editor, noteID: state.selectedID)
+                }
                 if searching { results }
             }
-            panelDivider
+            .padding(.horizontal, 10)       // a strip down each side to grab
+            formatBar
             footer
         }
+        .background(WindowDragArea())
         .background {
             if state.appearanceMode == .dark {
                 Color.black
@@ -45,83 +53,115 @@ struct ContentView: View {
                 Rectangle().fill(.regularMaterial)
             }
         }
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.5).allowsHitTesting(false))
     }
 
-    // MARK: Header
-    private var header: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 8) {
-                Menu {
-                    Button {
-                        browser = .all
-                    } label: {
-                        Label("View All", systemImage: "square.grid.2x2")
-                    }
-                    Divider()
-                    ForEach(state.notes) { n in
-                        Button(n.title.isEmpty ? "Untitled" : n.title) { state.selectedID = n.id }
-                    }
-                    Divider()
-                    Button {
-                        browser = .deleted
-                    } label: {
-                        Label("Recently Deleted", systemImage: "trash")
-                    }
-                } label: {
-                    HStack(spacing: 2) {
-                        Image(systemName: "note.text")
-                        Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
-                    }
+    // MARK: Toolbar
+    private var toolbar: some View {
+        HStack(spacing: 10) {
+            WindowButtons(close: { state.hide() }, collapse: { state.isCollapsed = true })
+            Spacer(minLength: 0)
+            HStack(spacing: 0) {
+                notesMenu
+                toolbarButton("magnifyingglass", "Search all notes (⌘F)") {
+                    if searchOpen { closeSearch() } else { openSearch() }
                 }
-                .menuStyle(.borderlessButton)
-                .frame(width: 34)
-
-                TextField("Title (e.g. Lex Fridman #412)", text: titleBinding)
-                    .textFieldStyle(.plain)
-                    .font(.headline)
-
-                Button { state.newNote() } label: { Image(systemName: "plus") }
-                    .help("New note")
-                Button {
+                toolbarButton(state.appearanceMode.icon, state.appearanceMode == .grey
+                              ? "Switch to matte-black dark mode" : "Switch to translucent grey mode") {
                     state.appearanceMode = state.appearanceMode == .grey ? .dark : .grey
-                } label: {
-                    Image(systemName: state.appearanceMode.icon)
                 }
-                .help(state.appearanceMode == .grey ? "Switch to matte-black dark mode" : "Switch to translucent grey mode")
-                Button { state.isCollapsed = true } label: {
-                    Image(systemName: "circle.dotted.circle")
-                }
-                .help("Collapse to floating dot")
-                Button { state.pinned.toggle() } label: {
-                    Image(systemName: state.pinned ? "pin.fill" : "pin.slash")
-                }
-                .help(state.pinned ? "Unpin SideNotes" : "Pin SideNotes above other windows")
-                Button { state.hide() } label: { Image(systemName: "xmark") }
-                    .help("Close SideNotes")
-            }
-            .buttonStyle(.borderless)
-
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Search all notes (⌘F)", text: $state.query)
-                    .textFieldStyle(.plain)
-                    .focused($searchFocused)
-                    .onSubmit {
-                        if let first = state.searchResults.first { state.openFromSearch(first.id) }
-                    }
-                if !state.query.isEmpty {
-                    Button { state.query = "" } label: { Image(systemName: "xmark.circle.fill") }
-                        .buttonStyle(.borderless)
-                        .foregroundStyle(.secondary)
+                toolbarButton(state.pinned ? "pin.fill" : "pin.slash",
+                              state.pinned ? "Unpin SideNotes" : "Pin SideNotes above other windows") {
+                    state.pinned.toggle()
                 }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.06)))
+            .controlGroup()
+            toolbarButton("square.and.pencil", "New note") { state.newNote() }
+                .controlGroup()
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 12)
+        .buttonStyle(.borderless)
+        .padding(.horizontal, 14)
+        .frame(height: 54)
+    }
+
+    private func toolbarButton(_ icon: String, _ label: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon).frame(width: 28, height: 26).contentShape(Rectangle())
+        }
+        .help(label)
+        .accessibilityLabel(label)
+    }
+
+    private var notesMenu: some View {
+        Menu {
+            Button {
+                browser = .all
+            } label: {
+                Label("View All", systemImage: "square.grid.2x2")
+            }
+            Divider()
+            ForEach(state.notes) { n in
+                Button(n.title.isEmpty ? "Untitled" : n.title) { state.selectedID = n.id }
+            }
+            Divider()
+            Button {
+                browser = .deleted
+            } label: {
+                Label("Recently Deleted", systemImage: "trash")
+            }
+        } label: {
+            Image(systemName: "list.bullet")
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .frame(width: 28)
+        .help("All notes")
+        .accessibilityLabel("All notes")
+    }
+
+    private var titleField: some View {
+        TextField("Title", text: titleBinding)
+            .textFieldStyle(.plain)
+            .font(.system(size: 22, weight: .bold))
+            .focused($titleFocused)
+            .onSubmit { state.editor.focus() }
+            .padding(.horizontal, 13)       // lines up with the text below
+            .padding(.top, 2)
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("Search all notes", text: $state.query)
+                .textFieldStyle(.plain)
+                .focused($searchFocused)
+                .onSubmit {
+                    if let first = state.searchResults.first {
+                        state.openFromSearch(first.id)
+                        searchOpen = false
+                    }
+                }
+                .onExitCommand { closeSearch() }
+            Button { closeSearch() } label: { Image(systemName: "xmark.circle.fill") }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("Close search")
+        }
+        .controlGroup()
+        .padding(.horizontal, 14)
         .padding(.bottom, 8)
+    }
+
+    private func openSearch() {
+        searchOpen = true
+        DispatchQueue.main.async { searchFocused = true }
+    }
+
+    private func closeSearch() {
+        state.query = ""
+        searchOpen = false
+        state.editor.focus()
     }
 
     // MARK: Formatting bar
@@ -131,6 +171,7 @@ struct ContentView: View {
                 formatControls(showSizeTitle: true)
                 formatControls(showSizeTitle: false)
             }
+            .controlGroup()
             if let width = state.selectedImageWidth {
                 HStack(spacing: 8) {
                     Image(systemName: "arrow.left.and.right")
@@ -144,8 +185,8 @@ struct ContentView: View {
             }
         }
         .buttonStyle(.borderless)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
+        .padding(.horizontal, 14)
+        .padding(.top, 8)
     }
 
     private func formatControls(showSizeTitle: Bool) -> some View {
@@ -198,8 +239,6 @@ struct ContentView: View {
                 Image(systemName: "checklist").frame(width: 24, height: 20)
             }
             .help("Insert clickable checkbox")
-
-            Spacer(minLength: 0)
         }
     }
 
@@ -221,7 +260,7 @@ struct ContentView: View {
 
     private var toolbarDivider: some View {
         Rectangle()
-            .fill(Color.white.opacity(state.appearanceMode == .dark ? 0.38 : 0.58))
+            .fill(Color.primary.opacity(0.18))
             .frame(width: 1, height: 16)
             .padding(.horizontal, 4)
     }
@@ -248,7 +287,10 @@ struct ContentView: View {
                         .padding(14)
                 }
                 ForEach(found) { n in
-                    Button { state.openFromSearch(n.id) } label: {
+                    Button {
+                        state.openFromSearch(n.id)
+                        searchOpen = false
+                    } label: {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(n.title.isEmpty ? "Untitled" : n.title)
                                 .font(.headline)
@@ -269,6 +311,7 @@ struct ContentView: View {
             }
         }
         .background(state.appearanceMode == .dark ? Color.black : Color(nsColor: .windowBackgroundColor))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private func snippet(_ text: String, _ q: String) -> String {
@@ -301,7 +344,9 @@ struct ContentView: View {
         }
         .buttonStyle(.borderless)
         .font(.callout)
-        .padding(10)
+        .padding(.horizontal, 18)
+        .padding(.top, 8)
+        .padding(.bottom, 14)
     }
 
     private func footerRow(showCounts: Bool, opacityWidth: CGFloat) -> some View {
@@ -360,12 +405,6 @@ struct ContentView: View {
         .fixedSize()
         .help("Share and back up")
         .accessibilityLabel("Share and back up")
-    }
-
-    private var panelDivider: some View {
-        Rectangle()
-            .fill(Color.white.opacity(state.appearanceMode == .dark ? 0.34 : 0.52))
-            .frame(height: 1)
     }
 
     // MARK: Helpers
