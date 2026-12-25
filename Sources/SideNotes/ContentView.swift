@@ -162,6 +162,11 @@ struct ContentView: View {
                 formatControls(showSizeTitle: false)
             }
             .controlGroup()
+            .popover(item: $state.linkTarget, arrowEdge: .bottom) { target in
+                LinkEditor(target: target,
+                           save: { state.editor.setLink($0, on: target) },
+                           remove: { state.editor.setLink(nil, on: target) })
+            }
             if let width = state.selectedImageWidth {
                 HStack(spacing: 8) {
                     Image(systemName: "arrow.left.and.right")
@@ -229,6 +234,11 @@ struct ContentView: View {
                 Image(systemName: "checklist").frame(width: 24, height: 20)
             }
             .help("Insert clickable checkbox")
+
+            Button { state.editor.editLink() } label: {
+                Image(systemName: "link").frame(width: 24, height: 20)
+            }
+            .help("Add or edit a link (⌘K)")
         }
     }
 
